@@ -1,0 +1,212 @@
+package com.apex.island
+
+import android.Manifest
+import android.app.Activity
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+
+/** Settings + permissions + test buttons. Built in code (no layouts) to match the preview's control panel. */
+class MainActivity : Activity() {
+    private lateinit var col: LinearLayout
+    private var sampleCounter = 0
+
+    private fun px(v: Number) = dpi(v)
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        S.init(this); ClipStore.load(this)
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(16), px(28), px(16), px(40)) }
+        setContentView(ScrollView(this).apply { setBackgroundColor(0xFFF4F2EF.toInt()); addView(col) })
+    }
+
+    override fun onResume() { super.onResume(); build() }
+
+    // ---------------------------------------------------------------- helpers
+    private fun card(title: String): LinearLayout {
+        val c = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundBg(Color.WHITE, dpf(20))
+            setPadding(px(16), px(14), px(16), px(14))
+        }
+        c.addView(TextView(this).apply {
+            text = title.uppercase(); textSize = 11.5f; setTextColor(0xFF767676.toInt()); letterSpacing = 0.05f
+            typeface = Typeface.DEFAULT_BOLD; setPadding(0, 0, 0, px(8))
+        })
+        col.addView(c, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(14) })
+        return c
+    }
+
+    private fun group(parent: LinearLayout, t: String) = parent.addView(TextView(this).apply {
+        text = t.uppercase(); textSize = 12f; setTextColor(0xFF767676.toInt()); typeface = Typeface.DEFAULT_BOLD
+        letterSpacing = 0.05f; setPadding(0, px(18), 0, px(2))
+    })
+
+    private fun hint(parent: LinearLayout, t: String) = parent.addView(TextView(this).apply {
+        text = t; textSize = 12f; setTextColor(0xFF767676.toInt()); setPadding(0, px(8), 0, 0)
+    })
+
+    private fun pillBtn(text: String, bg: Int = 0xFF111111.toInt(), fg: Int = Color.WHITE, onClick: () -> Unit) = Button(this).apply {
+        this.text = text; isAllCaps = false; textSize = 13f; setTextColor(fg); typeface = Typeface.DEFAULT_BOLD
+        background = roundBg(bg, dpf(999)); stateListAnimator = null
+        minHeight = 0; minimumHeight = 0; setPadding(px(14), px(9), px(14), px(9))
+        setOnClickListener { onClick() }
+    }
+
+    private fun btnRow(parent: LinearLayout, vararg btns: View) {
+        val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        btns.forEachIndexed { i, v -> r.addView(v, LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > 0) marginStart = px(8) }) }
+        parent.addView(r, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
+    }
+
+    private fun permRow(parent: LinearLayout, label: String, granted: Boolean, note: String? = null, onClick: () -> Unit) {
+        val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, px(5), 0, px(5)) }
+        val t = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        t.addView(TextView(this).apply { text = label; textSize = 14f; setTextColor(0xFF111111.toInt()) })
+        if (note != null) t.addView(TextView(this).apply { text = note; textSize = 11.5f; setTextColor(0xFF767676.toInt()) })
+        r.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
+        r.addView(pillBtn(if (granted) "Granted ✓" else "Grant", if (granted) 0xFFECEAE5.toInt() else 0xFF111111.toInt(),
+            if (granted) 0xFF555555.toInt() else Color.WHITE, onClick))
+        parent.addView(r)
+    }
+
+    private fun sw(parent: LinearLayout, t: String, k: String, d: Boolean = true, onChange: ((Boolean) -> Unit)? = null) {
+        parent.addView(Switch(this).apply {
+            text = t; textSize = 14f; isChecked = S.bool(k, d); setPadding(0, px(8), 0, px(8))
+            setOnCheckedChangeListener { _, v -> S.put(k, v); onChange?.invoke(v) }
+        })
+    }
+
+    private fun slider(parent: LinearLayout, label: String, key: String, min: Int, max: Int, step: Int, def: Int,
+                       names: List<String>? = null, unit: String = "dp") {
+        parent.addView(StepSlider(this, label, min, max, step, def, S.int(key, def).coerceIn(min, max), names, unit) { x ->
+            S.put(key, x)
+            IslandService.inst?.island?.previewSetting(key, Samples.notifs()[0])
+        })
+    }
+
+    private fun overlayOk() = Settings.canDrawOverlays(this)
+    private fun listenerOk() = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")?.contains(packageName) == true
+    private fun a11yOk() = PasteService.inst != null ||
+        Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            ?.contains(ComponentName(this, PasteService::class.java).flattenToString()) == true
+
+    // ---------------------------------------------------------------- screen
+    private fun build() {
+        col.removeAllViews()
+        col.addView(TextView(this).apply { text = "AndroidIsland"; textSize = 28f; setTextColor(0xFF111111.toInt()); typeface = Typeface.DEFAULT_BOLD })
+        col.addView(TextView(this).apply {
+            text = "Dynamic-Island style overlay for punch-hole phones: rich notifications, a volume pill and a two-way clipboard drawer."
+            textSize = 13.5f; setTextColor(0xFF767676.toInt()); setPadding(0, px(4), 0, px(18))
+        })
+
+        val overlay = overlayOk()
+        val perms = card("Permissions")
+        permRow(perms, "Display over other apps", overlay, "Required to draw the island") {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        }
+        permRow(perms, "Notification access", listenerOk(), "Telegram, Viber, TikTok…") {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            val ok = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            permRow(perms, "Post notifications", ok, "For the \"Island is running\" notice") {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+            }
+        }
+        permRow(perms, "Accessibility (recommended)", a11yOk(), "Island draws above the status bar icons + Tap to Paste") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+
+        val isl = card("Island")
+        isl.addView(Switch(this).apply {
+            text = "Island on"; textSize = 15f; typeface = Typeface.DEFAULT_BOLD; isChecked = S.bool("enabled", false) && overlay
+            setPadding(0, px(6), 0, px(10))
+            setOnCheckedChangeListener { b, v ->
+                if (v && !overlayOk()) {
+                    Toast.makeText(this@MainActivity, "Allow \"Display over other apps\" first", Toast.LENGTH_SHORT).show()
+                    b.isChecked = false; return@setOnCheckedChangeListener
+                }
+                S.put("enabled", v)
+                if (v) IslandService.start(this@MainActivity) else IslandService.stop(this@MainActivity)
+            }
+        })
+        group(isl, "Show island for")
+        sw(isl, "Notifications", "notif")
+        sw(isl, "Telegram", "tg"); sw(isl, "Viber", "vb"); sw(isl, "TikTok", "tt")
+        sw(isl, "Other apps", "other", false)
+        sw(isl, "Clipboard copies", "clip")
+        sw(isl, "Volume changes", "vol")
+        group(isl, "System notification")
+        sw(isl, "Hide Android's own banner (dismisses the original notification)", "hidesys")
+        group(isl, "Clipboard drawer")
+        sw(isl, "Auto-paste when Accessibility is on", "autopaste")
+
+        val how = card("How to use")
+        hint(how, "• Tap the punch-hole: show the latest notification.\n" +
+            "• Hold the punch-hole: recent notifications as a stack, with a round clipboard bubble beside it. Tap the bubble to open the clipboard.\n" +
+            "• Swipe down on the punch-hole, or add the Quick Settings tile \"Clipboard\": open the clipboard directly.\n" +
+            "• Swipe a notification left / right: older ones appear stacked behind it. Swipe up: close.\n" +
+            "• Clipboard: swipe up to close. Long-press a card, then drag it into another app.\n" +
+            "• Save things in: copy them, or use Share → \"Save to Mochi Island\" (also in the text-selection menu), or drag a photo / text up to the island from apps that support dragging (Chrome, Photos, Files…).")
+
+        val phys = card("Island physics & geometry")
+        group(phys, "Position")
+        slider(phys, "Horizontal", "x", -80, 80, 1, 0)
+        slider(phys, "Top distance", "y", 0, 36, 1, 8)
+        group(phys, "Shape")
+        slider(phys, "Compact width", "cw", 100, 220, 2, 156)
+        slider(phys, "Compact height", "ch", 24, 52, 1, 34)
+        slider(phys, "Corner radius", "cr", 4, 38, 1, 24)
+        slider(phys, "Notification width", "ew", 220, 340, 2, 298)
+        slider(phys, "Clipboard width", "kw", 260, 340, 2, 300)
+        group(phys, "Animation")
+        slider(phys, "Speed", "speed", 0, 4, 1, 2, listOf("Calm", "Soft", "Normal", "Snappy", "Quick"))
+        slider(phys, "Bounce", "bounce", 0, 4, 1, 2, listOf("None", "Low", "Medium", "High", "Max"))
+        slider(phys, "Display time", "secs", 2, 8, 1, 4, unit = "s")
+        hint(phys, "Turn \"Island on\" to preview changes live on your punch-hole.")
+
+        val test = card("Test")
+        val n = Samples.notifs()
+        btnRow(test, pillBtn("Zayar Lin · Telegram", 0xFF2563EB.toInt()) { IslandService.post(this, n[0].copy(time = System.currentTimeMillis())) },
+            pillBtn("Aye Aye · Viber", 0xFF7360F2.toInt()) { IslandService.post(this, n[1].copy(time = System.currentTimeMillis())) })
+        btnRow(test, pillBtn("Ko Min · TikTok", 0xFFFE2C55.toInt()) { IslandService.post(this, n[2].copy(time = System.currentTimeMillis())) },
+            pillBtn("Open Clipboard", 0xFF111111.toInt()) { withIsland { it.openClipboard() } })
+        btnRow(test, pillBtn("Vol −", 0xFFECEAE5.toInt(), 0xFF111111.toInt()) { IslandService.inst?.stepVolume(false) ?: needIsland() },
+            pillBtn("Vol +", 0xFFECEAE5.toInt(), 0xFF111111.toInt()) { IslandService.inst?.stepVolume(true) ?: needIsland() })
+        btnRow(test, pillBtn("+ Add sample clip", 0xFFECEAE5.toInt(), 0xFF111111.toInt()) { addSampleClip() },
+            pillBtn("Clear clips", 0xFFECEAE5.toInt(), 0xFF111111.toInt()) { ClipStore.clear(this); withIsland { it.openClipboard() } })
+
+        col.addView(TextView(this).apply {
+            text = "AndroidIsland 2.1.0 · see README for build & usage"; textSize = 11.5f; setTextColor(0xFF9A9A9A.toInt()); gravity = Gravity.CENTER
+            setPadding(0, px(6), 0, 0)
+        })
+
+        if (S.bool("enabled", false) && IslandService.inst == null && overlay) IslandService.start(this)
+    }
+
+    private fun needIsland() { Toast.makeText(this, "Turn Island on first", Toast.LENGTH_SHORT).show() }
+    private fun withIsland(f: (Island) -> Unit) { IslandService.inst?.island?.let(f) ?: needIsland() }
+
+    private fun addSampleClip() {
+        val i = sampleCounter++ % 3
+        val clip = if (i == 2) ClipStore.addBitmap(this, Samples.sunset(), "Sunset_Valley.jpg") else ClipStore.addText(this, Samples.texts[i])
+        if (clip != null) withIsland { it.onClipAdded(clip) }
+    }
+}

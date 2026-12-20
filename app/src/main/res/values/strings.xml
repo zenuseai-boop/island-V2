@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Island</string>
+    <string name="share_label">Save to Mochi Island</string>
+    <string name="a11y_desc">Lets Island draw above the status bar (so signal and battery icons do not show through it) and paste a clipboard item into the text field you are typing in when you tap "Tap to Paste". Island never reads or stores what is on your screen.</string>
+</resources>
