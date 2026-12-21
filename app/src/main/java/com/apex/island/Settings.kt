@@ -26,4 +26,12 @@ object S {
     val secs get() = int("secs", 4)    // display time
     val stiffness get() = floatArrayOf(150f, 250f, 400f, 650f, 1000f)[int("speed", 2).coerceIn(0, 4)]
     val damping get() = floatArrayOf(1f, 0.8f, 0.65f, 0.5f, 0.38f)[int("bounce", 2).coerceIn(0, 4)]
+
+    // Theme: 0 = Classic, 1 = Soft Fluid Dark, 2 = Soft Fluid Light, 3 = Soft Fluid Auto
+    val theme get() = int("theme", 1).coerceIn(0, 3)
+    // Zero-Lag Soft Fluid hardware blur level: 0 = Off, 1 = Low (12dp), 2 = Balanced (18dp), 3 = Rich (24dp)
+    val glassBlurLevel get() = int("glass_blur", 2).coerceIn(0, 3)
+    val glassBlurDp get() = intArrayOf(0, 12, 18, 24)[glassBlurLevel]
+    // Lightweight reactive edge shimmer on touch (zero BlurMaskFilter, cached shader matrix)
+    val touchShimmer get() = bool("touch_shimmer", true)
 }

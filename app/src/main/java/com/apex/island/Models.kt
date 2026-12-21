@@ -26,9 +26,13 @@ data class Item(
     val time: Long = System.currentTimeMillis(),
     val open: PendingIntent? = null,
     val onTap: (() -> Unit)? = null,
-    val reply: android.app.Notification.Action? = null
+    val reply: android.app.Notification.Action? = null,
+    val sbnKey: String? = null,           // kept alive until replied / dismissed so RemoteInput stays valid
+    val onDemoReply: ((String) -> Unit)? = null,
+    val important: Boolean = false
 ) {
     val dot: Int get() = brand?.dot ?: 0xFF9CA3AF.toInt()
+    val canReply: Boolean get() = reply != null || onDemoReply != null
 }
 
 /** One clipboard-drawer entry. type = "text" | "link" | "photo". Photos live in filesDir/clips/<id>.jpg */

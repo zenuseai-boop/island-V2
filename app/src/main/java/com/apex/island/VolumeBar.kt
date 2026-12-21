@@ -3,7 +3,6 @@ package com.apex.island
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -11,7 +10,7 @@ import android.view.MotionEvent
 import android.view.View
 import kotlin.math.roundToInt
 
-/** Compact volume pill: dark track, light fill, speaker icon, drag horizontally to scrub. */
+/** Compact volume pill: translucent/dark track, luminous fill, speaker icon, drag horizontally to scrub. */
 class VolumeBar(ctx: Context) : View(ctx) {
     /** (percent 0..100, finished) */
     var onScrub: ((Int, Boolean) -> Unit)? = null
@@ -23,6 +22,8 @@ class VolumeBar(ctx: Context) : View(ctx) {
     private val clip = Path()
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF2C2C2C.toInt() }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF5F5F5.toInt() }
+    private var iconOnFill = 0xFF555555.toInt()
+    private var iconOnTrack = 0xFFE4E4E7.toInt()
     private val icons = listOf(R.drawable.ic_vol_mute, R.drawable.ic_vol_low, R.drawable.ic_vol_high).map { ctx.getDrawable(it)!!.mutate() }
     private var shown = 56f
     private var pct = 56
@@ -30,6 +31,14 @@ class VolumeBar(ctx: Context) : View(ctx) {
     private var anim: ValueAnimator? = null
 
     val isScrubbing get() = scrubbing
+
+    fun applyTheme(p: GlassTheme.Palette) {
+        trackPaint.color = p.volTrackBg
+        fillPaint.color = p.volFillBg
+        iconOnFill = p.volIconOnFill
+        iconOnTrack = p.volIconOnTrack
+        invalidate()
+    }
 
     fun setLevel(p: Int) {
         if (scrubbing) return
@@ -52,7 +61,7 @@ class VolumeBar(ctx: Context) : View(ctx) {
         c.restore()
 
         val icon = icons[if (shown <= 0.5f) 0 else if (shown < 45f) 1 else 2]
-        icon.setTint(if (shown > 16f) 0xFF555555.toInt() else 0xFFE4E4E7.toInt())
+        icon.setTint(if (shown > 16f) iconOnFill else iconOnTrack)
         val s = (16 * resources.displayMetrics.density).toInt()
         val l = (track.left + 10 * resources.displayMetrics.density).toInt()
         val t = (track.centerY() - s / 2f).toInt()

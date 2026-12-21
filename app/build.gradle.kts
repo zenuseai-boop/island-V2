@@ -15,8 +15,8 @@ android {
         applicationId = "com.apex.island"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "2.1.0"
+        versionCode = 6
+        versionName = "2.3.1"
     }
 
     signingConfigs {

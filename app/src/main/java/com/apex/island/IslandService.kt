@@ -23,6 +23,12 @@ import androidx.core.content.ContextCompat
 import kotlin.math.roundToInt
 
 class IslandService : Service() {
+
+    override fun onConfigurationChanged(c: android.content.res.Configuration) {
+        super.onConfigurationChanged(c)
+        island?.onConfigChanged()
+    }
+
     var island: Island? = null
     private var cm: ClipboardManager? = null
     private lateinit var am: AudioManager
@@ -107,7 +113,6 @@ class IslandService : Service() {
         if (!S.bool("clip") || SystemClock.uptimeMillis() < ignoreClipUntil) return
         val cd = runCatching { cm?.primaryClip }.getOrNull()
         if (cd == null || cd.itemCount == 0) {
-            // Android 10+ blocks background clipboard reads: grab focus briefly with a transparent activity.
             runCatching { startActivity(Intent(this, ClipActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         } else addFromClipData(cd)
     }

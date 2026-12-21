@@ -6,6 +6,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -19,10 +21,8 @@ import android.view.View
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams as LP
 import android.view.animation.DecelerateInterpolator
-import android.graphics.RenderEffect
-import android.graphics.Shader
-import android.widget.ImageView
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.Toast
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -31,9 +31,9 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * The overlay island. One black pill whose size / radius / alpha are driven by a multi-property spring
- * (same maths as the preview), morphing between four contents:
- * notification (compact / expanded), volume, clipboard drawer.
+ * The overlay island. One spring-driven pill morphing smoothly across all island designs:
+ * notification (compact / expanded), volume, clipboard drawer, compact download, flashlight slider,
+ * quick-reply, and Image-2 Soft Fluid music player.
  */
 class Island(private val ctx: Context, private val host: Context? = null) {
     enum class Mode { HIDDEN, COMPACT, EXPANDED, VOLUME, CLIPBOARD, CARD }
@@ -58,7 +58,7 @@ class Island(private val ctx: Context, private val host: Context? = null) {
     private val root = FrameLayout(ctx).apply { clipChildren = false }
     private val trigger = View(ctx)
     private val ghosts = Array(4) { Pill(ctx) }
-    private val bubble = FrameLayout(ctx)
+    private val bubble = Pill(ctx)
     private var stackAmt = 0f
     private var bubbleAmt = 0f
     private var auxAnim: ValueAnimator? = null
@@ -72,14 +72,37 @@ class Island(private val ctx: Context, private val host: Context? = null) {
     private val hist = ArrayList<Item>()
     private var idx = 0
     private var curItem: Item? = null
-    private var dragging = false          // a clip card is being dragged out
+    private var dragging = false
     private var dropKind = "Text"
+    private var lastOrientation = ctx.resources.configuration.orientation
+    private var pal = GlassTheme.resolve(ctx, false)
 
     /** Called while the user scrubs the volume pill (percent 0..100). */
     var onVolumeScrub: ((Int) -> Unit)? = null
 
     private val vCard = FrameLayout(ctx)
     private var cardH = 56
+    private val land get() = ctx.resources.configuration.orientation == 2
+    private val px get() = if (land) S.int("lx", 0) else S.x
+    private val py get() = if (land) S.int("ly", 4) else S.y
+
+    fun onConfigChanged() {
+        if (!attached) return
+        val o = ctx.resources.configuration.orientation
+        if (o != lastOrientation) {
+            lastOrientation = o
+            go(Mode.HIDDEN, null)
+            cards.restoreActive()
+        }
+        applyTheme(preview = false)
+    }
+
+    // landscape: 0 = hide all, 1 = important only, 2 = show all
+    private fun allowed(m: Mode): Boolean {
+        if (!land || m == Mode.HIDDEN || m == Mode.CLIPBOARD || cards.replying) return true
+        val level = S.int("land", 1)
+        return level == 2 || (level == 1 && (m == Mode.COMPACT || m == Mode.EXPANDED) && curItem?.important == true)
+    }
     private var blur: Blur? = null
     private var cardBg = 0
     private var cardW = 320
@@ -90,13 +113,21 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         if (fresh) { vCard.removeAllViews(); vCard.addView(v, FrameLayout.LayoutParams(-1, -1)) }
         cardH = hDp; cardBg = bg; cardW = wDp
         go(Mode.CARD, hideMs)
-        if (fresh) Fx.seq(v, 40, 420, 10f, 0.94f, 4f)
+        if (fresh) Fx.seq(v, 40, 420, 8f, 0.94f, 4f)
     }
     fun hold() = h.removeCallbacks(hideRun)
     fun release(ms: Long) = scheduleHide(ms)
     fun close() { go(Mode.HIDDEN, null); vCard.removeAllViews() }
+
+    /** Enables/disables IME focus for Quick Reply overlay + outside-tap dismissal. */
     fun focus(on: Boolean) {
-        rp.flags = if (on) rp.flags and LP.FLAG_NOT_FOCUSABLE.inv() else rp.flags or LP.FLAG_NOT_FOCUSABLE
+        if (on) {
+            rp.flags = (rp.flags and LP.FLAG_NOT_FOCUSABLE.inv() and LP.FLAG_NOT_TOUCHABLE.inv()) or LP.FLAG_WATCH_OUTSIDE_TOUCH
+            rp.softInputMode = LP.SOFT_INPUT_STATE_ALWAYS_VISIBLE or LP.SOFT_INPUT_ADJUST_PAN
+        } else {
+            rp.flags = (rp.flags or LP.FLAG_NOT_FOCUSABLE) and LP.FLAG_WATCH_OUTSIDE_TOUCH.inv()
+            rp.softInputMode = LP.SOFT_INPUT_STATE_UNCHANGED
+        }
         runCatching { wm.updateViewLayout(root, rp) }
     }
 
@@ -108,7 +139,7 @@ class Island(private val ctx: Context, private val host: Context? = null) {
     private var lastNs = 0L
     private val frame = Choreographer.FrameCallback { now -> stepFrame(now) }
 
-    private val hideRun = Runnable { if (!cards.restoreMusic()) go(Mode.HIDDEN, null) }
+    private val hideRun = Runnable { if (!cards.restoreActive()) go(Mode.HIDDEN, null) }
     private val secsMs get() = S.secs * 1000L
     private val clipMs get() = (S.secs + 4) * 1000L
 
@@ -142,7 +173,16 @@ class Island(private val ctx: Context, private val host: Context? = null) {
             root.addView(g, FrameLayout.LayoutParams(1, 1, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         }
         root.addView(pill, FrameLayout.LayoutParams(1, 1, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
-        bubble.background = roundBg(0xFF000000.toInt(), dp(20), ctx.dpi(1), 0xFF2A2A2C.toInt())
+        root.setOnTouchListener { _, ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+                when {
+                    cards.replying -> { cards.closeReply(); true }
+                    mode == Mode.CARD && cards.isMusicExpanded -> { cards.collapseMusicIfExpanded(); true }
+                    else -> false
+                }
+            } else false
+        }
+        bubble.setRadiusPx(dp(20))
         bubble.visibility = View.GONE; bubble.contentDescription = "Open clipboard"
         bubble.addView(ImageView(ctx).apply { setImageResource(R.drawable.ic_clipboard) }, FrameLayout.LayoutParams(ctx.dpi(20), ctx.dpi(20), Gravity.CENTER))
         bubble.setOnClickListener { openClipboard() }
@@ -154,10 +194,20 @@ class Island(private val ctx: Context, private val host: Context? = null) {
                     MotionEvent.ACTION_DOWN -> { cx0 = ev.rawX; cy0 = ev.rawY; h.removeCallbacks(hideRun) }
                     MotionEvent.ACTION_UP -> {
                         val dx = ev.rawX - cx0; val dy = ev.rawY - cy0
-                        if (dy < -dp(44) && abs(dx) < abs(dy)) go(Mode.HIDDEN, null)      // swipe up = close
+                        if (dy < -dp(44) && abs(dx) < abs(dy)) go(Mode.HIDDEN, null)
                         else scheduleHide(clipMs)
                     }
                     MotionEvent.ACTION_CANCEL -> scheduleHide(clipMs)
+                }
+            } else if (mode == Mode.CARD && !cards.replying && !cards.isScrubbing) {
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { cx0 = ev.rawX; cy0 = ev.rawY }
+                    MotionEvent.ACTION_UP -> {
+                        val dx = ev.rawX - cx0; val dy = ev.rawY - cy0
+                        if (dy < -dp(34) && abs(dy) > abs(dx) * 1.2f) {
+                            cards.dismissShown()
+                        }
+                    }
                 }
             }
         }
@@ -188,7 +238,7 @@ class Island(private val ctx: Context, private val host: Context? = null) {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> { tsx = ev.rawX; tsy = ev.rawY; false }
                 MotionEvent.ACTION_UP ->
-                    if (ev.rawY - tsy > dp(26) && abs(ev.rawX - tsx) < dp(40)) {       // swipe down on the punch-hole = clipboard
+                    if (ev.rawY - tsy > dp(26) && abs(ev.rawX - tsx) < dp(40)) {
                         v.cancelLongPress(); v.isPressed = false; openClipboard(); true
                     } else false
                 else -> false
@@ -201,9 +251,10 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         wm.addView(root, rp)
         wm.addView(trigger, tp)
         attached = true
+        applyTheme(preview = false)
         layout()
-        paint()
-        cards.restoreMusic()
+        paint(exactBlur = true)
+        cards.restoreActive()
     }
 
     fun detach() {
@@ -216,13 +267,45 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         attached = false
     }
 
+    /** Apply Classic or Zero-Lag Soft Fluid theme to every island surface & child view. */
+    fun applyTheme(preview: Boolean = false) {
+        if (!attached) return
+        pal = GlassTheme.resolve(ctx, blur?.available == true)
+        vCompact.applyTheme(pal)
+        vExp.applyTheme(pal)
+        vVol.applyTheme(pal)
+        vClip.applyTheme(pal)
+        cards.applyTheme(pal)
+
+        if (pal.isSoftFluid) {
+            bubble.setSoftFluid(pal)
+            ghosts.forEach { it.setSoftFluid(pal, ghost = true) }
+        } else {
+            bubble.setSolidColor(0xFF000000.toInt())
+            ghosts.forEach { it.setSolidColor(0x99F4F8FF.toInt()) }
+        }
+        showView(mode)
+        paint(exactBlur = true)
+
+        if (preview) {
+            if (mode == Mode.HIDDEN) {
+                bindNotif(hist.getOrNull(idx) ?: Samples.notifs()[0])
+                go(Mode.EXPANDED, secsMs, replay = true)
+            } else if (mode != Mode.CLIPBOARD) {
+                scheduleHide(secsMs)
+            }
+        }
+    }
+
     /** Re-apply position / shape settings (sliders). */
     fun layout() {
         if (!attached) return
-        rp.x = dp(S.x).toInt(); tp.x = rp.x
+        rp.x = dp(px).toInt(); tp.x = rp.x
         rp.width = winW
-        (pill.layoutParams as FrameLayout.LayoutParams).topMargin = dp(S.y).toInt()
-        tp.y = max(0, (dp(S.y) - dp(8)).toInt())
+        val pillLp = pill.layoutParams as FrameLayout.LayoutParams
+        val topM = dp(py).toInt()
+        if (pillLp.topMargin != topM) { pillLp.topMargin = topM; pill.layoutParams = pillLp }
+        tp.y = max(0, (dp(py) - dp(8)).toInt())
         val t = target(mode)
         for (i in 0..3) tgt[i] = t[i]
         val w = min(S.kw.toFloat(), screenDp - 16f)
@@ -231,7 +314,6 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         vVol.trackRadiusPx = dp(max(2f, min(S.cr.toFloat(), 18f) - 4f))
         resizeWindow()
         runCatching { wm.updateViewLayout(trigger, tp) }
-        pill.requestLayout()
         startLoop()
     }
 
@@ -243,7 +325,11 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         var w = 24f; var hh = 24f; var a = 0f
         when (m) {
             Mode.COMPACT -> { w = min(S.cw.toFloat(), avail); hh = S.ch.toFloat(); a = 1f }
-            Mode.EXPANDED -> { w = min(S.ew.toFloat(), avail); hh = 78f; a = 1f }
+            Mode.EXPANDED -> {
+                w = min(S.ew.toFloat(), avail)
+                hh = if (curItem?.canReply == true) 88f else 78f
+                a = 1f
+            }
             Mode.VOLUME -> { w = min(186f, avail); hh = 36f; a = 1f }
             Mode.CLIPBOARD -> { w = min(S.kw.toFloat(), avail); hh = 196f; a = 1f }
             Mode.CARD -> { w = min(cardW.toFloat(), avail); hh = cardH.toFloat(); a = 1f }
@@ -279,21 +365,32 @@ class Island(private val ctx: Context, private val host: Context? = null) {
             val vTol = if (alpha) 0.01f else 0.2f
             if (abs(x - g) > tol || abs(v) > vTol) active = true else { cur[i] = g; vel[i] = 0f }
         }
-        paint()
+        paint(exactBlur = !active)
         if (active) Choreographer.getInstance().postFrameCallback(frame) else { looping = false; onSettled() }
     }
 
-    private fun paint() {
+    private fun needsHardwareBlur(): Boolean {
+        if (mode == Mode.HIDDEN) return false
+        if (pal.isSoftFluid) return S.glassBlurDp > 0
+        return mode == Mode.EXPANDED || (mode == Mode.CARD && ((cardBg ushr 24) in 1..254))
+    }
+
+    private fun paint(exactBlur: Boolean = false) {
         val lp = pill.layoutParams as FrameLayout.LayoutParams
         val w = max(1, (cur[0] * density).toInt())
         val hgt = max(1, (cur[1] * density).toInt())
+        val radPx = max(0f, min(cur[2], cur[1] / 2f)) * density
         if (lp.width != w || lp.height != hgt) { lp.width = w; lp.height = hgt; pill.layoutParams = lp }
-        pill.setRadiusPx(max(0f, min(cur[2], cur[1] / 2f)) * density)
+        pill.setRadiusPx(radPx)
         pill.alpha = cur[3].coerceIn(0f, 1f)
         pill.visibility = if (cur[3] > 0.002f) View.VISIBLE else View.INVISIBLE
-        paintAux(w, hgt)
+        val side = ((300f - cur[0]) / 70f).coerceIn(0f, 1f)
+        val nx = (dp(px.toFloat().toInt()) * side).toInt()
+        if (nx != rp.x && attached) { rp.x = nx; runCatching { wm.updateViewLayout(root, rp) } }
+        paintAux(w, hgt, radPx)
         val top = (pill.layoutParams as FrameLayout.LayoutParams).topMargin
-        blur?.update(rp.x, top, w, hgt, max(0f, min(cur[2], cur[1] / 2f)) * density, mode != Mode.HIDDEN && cur[3] > 0.5f)
+        val blurDp = if (needsHardwareBlur()) (if (pal.isSoftFluid) S.glassBlurDp else 20) else 0
+        blur?.update(rp.x, top, w, hgt, radPx, blurDp, mode != Mode.HIDDEN && cur[3] > 0.45f, exact = exactBlur)
     }
 
     private fun ghostAlpha(x: Float): Float {
@@ -303,23 +400,26 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         return pts[i] + (pts[i + 1] - pts[i]) * (c - i)
     }
 
-    /** Stack of faded, blurred cards behind the island (they glide forward while swiping) + the clipboard bubble. */
-    private fun paintAux(wPx: Int, hPx: Int) {
+    private fun paintAux(wPx: Int, hPx: Int, rad: Float) {
         val n = if (mode == Mode.EXPANDED) min(2, hist.size - 1) else 0
-        val y = dp(S.y)
-        (pill.layoutParams as FrameLayout.LayoutParams).topMargin = (y + n * dp(7) * stackAmt).toInt()
-        pill.requestLayout()
-        val rad = max(0f, min(cur[2], cur[1] / 2f)) * density
+        val y = dp(py)
+        val pillLp = pill.layoutParams as FrameLayout.LayoutParams
+        val wantTop = (y + n * dp(7) * stackAmt).toInt()
+        if (pillLp.topMargin != wantTop) {
+            pillLp.topMargin = wantTop
+            pill.layoutParams = pillLp
+        }
         for (k in 1..4) {
             val g = ghosts[k - 1]
-            val pos = k - shift                                   // 0 = front card position
+            val pos = k - shift
             if (stackAmt > 0.01f && k <= n && pos > 0.02f) {
                 val lp = g.layoutParams as FrameLayout.LayoutParams
                 val gw = max(1, wPx - (pos * dp(18)).toInt())
                 val tm = (y + (n - pos) * dp(7) * stackAmt).toInt()
-                if (lp.width != gw || lp.height != hPx || lp.topMargin != tm) { lp.width = gw; lp.height = hPx; lp.topMargin = tm; g.layoutParams = lp }
+                if (lp.width != gw || lp.height != hPx || lp.topMargin != tm) {
+                    lp.width = gw; lp.height = hPx; lp.topMargin = tm; g.layoutParams = lp
+                }
                 g.setRadiusPx(rad)
-                g.setBackgroundColor(0x99F4F8FF.toInt())
                 g.alpha = (ghostAlpha(pos) * stackAmt * cur[3]).coerceIn(0f, 1f)
                 g.visibility = View.VISIBLE
             } else g.visibility = View.GONE
@@ -330,7 +430,9 @@ class Island(private val ctx: Context, private val host: Context? = null) {
             bubble.scaleX = 0.6f + 0.4f * bubbleAmt; bubble.scaleY = bubble.scaleX
             bubble.translationX = wPx / 2f + dp(8) + dp(20)
             bubble.translationY = (hPx - dp(40)) / 2f
-            (bubble.layoutParams as FrameLayout.LayoutParams).topMargin = dp(S.y).toInt()
+            val bLp = bubble.layoutParams as FrameLayout.LayoutParams
+            val bTop = dp(py).toInt()
+            if (bLp.topMargin != bTop) { bLp.topMargin = bTop; bubble.layoutParams = bLp }
         } else bubble.visibility = View.GONE
     }
 
@@ -354,19 +456,20 @@ class Island(private val ctx: Context, private val host: Context? = null) {
 
     private fun onSettled() {
         if (stackAmt == 0f && bubbleAmt == 0f) resizeWindow() else resizeWindow(extra = true)
+        paint(exactBlur = true)
     }
 
-    /** Window is only as big (and only touchable) as the island needs, so it never blocks apps underneath. */
     private fun resizeWindow(extra: Boolean = false) {
         if (!attached) return
         val hidden = mode == Mode.HIDDEN && !looping
         val needDp = if (hidden) 0f else max(cur[1], tgt[1]) + (if (looping) 28f else 12f) + (if (extra || stackAmt > 0f || stackTarget()) 34f else 0f)
-        val newH = if (hidden) dp(40).toInt() else (dp(S.y) + dp(needDp)).toInt()
+        val newH = if (hidden) dp(40).toInt() else (dp(py) + dp(needDp)).toInt()
         val touch = mode != Mode.HIDDEN
         val isTouchable = (rp.flags and LP.FLAG_NOT_TOUCHABLE) == 0
         if (rp.height != newH || isTouchable != touch || rp.width != winW) {
             rp.height = newH; rp.width = winW
-            rp.flags = if (touch) rp.flags and LP.FLAG_NOT_TOUCHABLE.inv() else rp.flags or LP.FLAG_NOT_TOUCHABLE
+            rp.flags = if (touch) (rp.flags and LP.FLAG_NOT_TOUCHABLE.inv()) or LP.FLAG_WATCH_OUTSIDE_TOUCH
+            else (rp.flags or LP.FLAG_NOT_TOUCHABLE) and LP.FLAG_WATCH_OUTSIDE_TOUCH.inv()
             runCatching { wm.updateViewLayout(root, rp) }
         }
     }
@@ -378,13 +481,20 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         vExp.visibility = if (m == Mode.EXPANDED) View.VISIBLE else View.GONE
         vVol.visibility = if (m == Mode.VOLUME) View.VISIBLE else View.GONE
         vCard.visibility = if (m == Mode.CARD) View.VISIBLE else View.GONE
-        val solid = blur?.available != true
-        pill.setBackgroundColor(when (m) {
-            Mode.EXPANDED -> if (solid) 0xF5F4F8FF.toInt() else 0xCCF4F8FF.toInt()
-            Mode.CARD -> cardBg
-            else -> 0xFF000000.toInt()
-        })
         vClip.visibility = if (m == Mode.CLIPBOARD) View.VISIBLE else View.GONE
+
+        if (pal.isSoftFluid) {
+            pill.setSoftFluid(pal, tintOverride = 0)
+        } else {
+            val solid = blur?.available != true
+            pill.setSolidColor(
+                when (m) {
+                    Mode.EXPANDED -> if (solid) 0xF5F4F8FF.toInt() else 0xCCF4F8FF.toInt()
+                    Mode.CARD -> if (cardBg != 0) cardBg else 0xFF000000.toInt()
+                    else -> 0xFF000000.toInt()
+                }
+            )
+        }
     }
 
     private fun scheduleHide(ms: Long) {
@@ -393,6 +503,7 @@ class Island(private val ctx: Context, private val host: Context? = null) {
     }
 
     private fun go(next: Mode, hideAfterMs: Long?, replay: Boolean = false, pulse: Boolean = false) {
+        if (!allowed(next)) { if (mode != Mode.HIDDEN) go(Mode.HIDDEN, null); return }
         h.removeCallbacks(hideRun)
         val prev = mode
         mode = next
@@ -425,7 +536,6 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         vExp.bind(item, counter)
     }
 
-    /** Show a notification. [record] = false for transient island messages that shouldn't enter history. */
     fun notify(item: Item, expand: Boolean? = null, record: Boolean = true) {
         if (record) {
             hist.add(0, item)
@@ -438,17 +548,23 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         setAux(hist.size > 1, false)
     }
 
-    // ---- swipe through older notifications: finger-follow, fly-out, next card rises from the stack ----
     private var cycling = false
     private var shift = 0f
     private var shiftAnim: ValueAnimator? = null
+    private var lastContentBlur = -1f
     private val EASE = android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)
 
     private fun setBlur(v: View, px: Float) {
-        if (Build.VERSION.SDK_INT >= 31) v.setRenderEffect(if (px > 0.5f) RenderEffect.createBlurEffect(px, px, Shader.TileMode.CLAMP) else null)
+        if (Build.VERSION.SDK_INT >= 31) {
+            val step = dp(1.5f)
+            val quantized = if (px <= 0.75f) 0f else (px / step).toInt() * step
+            if (abs(quantized - lastContentBlur) >= 0.5f || (quantized == 0f && lastContentBlur != 0f)) {
+                lastContentBlur = quantized
+                v.setRenderEffect(if (quantized > 0f) RenderEffect.createBlurEffect(quantized, quantized, Shader.TileMode.CLAMP) else null)
+            }
+        }
     }
 
-    /** Spring the front card back to rest (cancelled swipe / tap). */
     private fun resetContent() {
         content.animate().cancel()
         setBlur(content, 0f)
@@ -458,7 +574,7 @@ class Island(private val ctx: Context, private val host: Context? = null) {
 
     private fun followFinger(dx: Float) {
         val canCycle = hist.size > 1
-        val k = if (canCycle) 0.9f else 0.25f                          // rubber band when there is nothing to browse
+        val k = if (canCycle) 0.9f else 0.25f
         content.translationX = dx * k
         content.rotation = (dx / dp(140)).coerceIn(-1f, 1f) * 4f
         content.alpha = 1f - min(1f, abs(dx) / dp(240)) * 0.5f
@@ -469,8 +585,7 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         scheduleHide(secsMs + 2000)
         if (hist.size < 2) { resetContent(); return }
         cycling = true
-        setAux(true, bubbleAmt > 0.5f)                // browsing older notifications: stack appears behind
-        // 1) the stack glides forward under the card
+        setAux(true, bubbleAmt > 0.5f)
         shiftAnim?.cancel()
         shiftAnim = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 420; interpolator = EASE
@@ -480,16 +595,17 @@ class Island(private val ctx: Context, private val host: Context? = null) {
             })
             start()
         }
-        // 2) the front card flies off in the swipe direction, blurring away
         content.animate().cancel()
         content.animate().translationX(-dir * dp(170)).rotation(-dir * 7f).alpha(0f).setDuration(180)
             .setInterpolator(android.view.animation.AccelerateInterpolator(1.3f))
             .setUpdateListener { setBlur(content, it.animatedFraction * dp(6)) }
             .withEndAction {
                 if (!cycling) return@withEndAction
-                // 3) the next card rises from the stack: scale up, un-blur, soft ease
                 idx = (idx + dir + hist.size) % hist.size
                 bindNotif(hist[idx])
+                val t = target(Mode.EXPANDED)
+                for (i in 0..3) tgt[i] = t[i]
+                startLoop()
                 content.rotation = 0f; content.translationX = 0f; content.translationY = dp(8)
                 content.scaleX = 0.93f; content.scaleY = 0.93f; content.alpha = 0f
                 setBlur(content, dp(5))
@@ -510,7 +626,7 @@ class Island(private val ctx: Context, private val host: Context? = null) {
     private var swiping = false
     private fun onPillTouch(ev: MotionEvent): Boolean {
         if (mode != Mode.COMPACT && mode != Mode.EXPANDED) return false
-        if (cycling) return true                                        // let the transition finish
+        if (cycling) return true
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> { sx = ev.rawX; sy = ev.rawY; swiping = false; h.removeCallbacks(hideRun); content.animate().cancel() }
             MotionEvent.ACTION_MOVE -> if (mode == Mode.EXPANDED) {
@@ -522,7 +638,12 @@ class Island(private val ctx: Context, private val host: Context? = null) {
                 val dx = ev.rawX - sx; val dy = ev.rawY - sy
                 when {
                     mode == Mode.EXPANDED && swiping && abs(dx) > dp(48) && abs(dx) > abs(dy) -> cycle(if (dx < 0) 1 else -1)
-                    dy < -dp(28) && abs(dy) > abs(dx) -> { resetContent(); go(Mode.HIDDEN, null) }
+                    dy < -dp(28) && abs(dy) > abs(dx) -> {
+                        resetContent()
+                        if (S.bool("hidesys", true)) NotifListener.cancelKey(curItem?.sbnKey)
+                        go(Mode.HIDDEN, null)
+                        cards.restoreActive()
+                    }
                     abs(dx) < dp(10) && abs(dy) < dp(10) -> {
                         resetContent()
                         if (mode == Mode.COMPACT) { setAux(false, false); go(Mode.EXPANDED, secsMs, replay = true) }
@@ -547,13 +668,13 @@ class Island(private val ctx: Context, private val host: Context? = null) {
     // =====================================================================================
     private fun onTriggerTap() {
         when {
+            mode == Mode.CARD -> cards.dismissShown()
             mode == Mode.CLIPBOARD || mode == Mode.VOLUME -> go(Mode.HIDDEN, null)
             hist.isNotEmpty() -> { idx = 0; setAux(false, false); bindNotif(hist[0]); go(Mode.EXPANDED, secsMs, replay = true) }
             else -> openClipboard()
         }
     }
 
-    /** Hold the punch-hole: recent notifications as a stack + a round clipboard bubble beside it. */
     private fun onTriggerLong() {
         trigger.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         if (mode == Mode.CLIPBOARD) { go(Mode.HIDDEN, null); return }
@@ -562,11 +683,6 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         bindNotif(hist[0])
         go(Mode.EXPANDED, secsMs + 3000, replay = true)
         setAux(hist.size > 1, true)
-    }
-
-    private fun toggleClipboard() {
-        if (mode == Mode.CLIPBOARD) go(Mode.HIDDEN, null) else openClipboard()
-        trigger.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     }
 
     // =====================================================================================
@@ -586,14 +702,13 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         go(Mode.CLIPBOARD, clipMs)
     }
 
-    /** A new clip was saved (copied, shared, or dropped): the drawer opens (blur reveal) and the card drops in. */
     fun onClipAdded(c: Clip, message: String? = null) {
         val fresh = mode != Mode.CLIPBOARD
         val d = if (fresh) 340L else 0L
         vClip.render(newClipId = c.id, select = c.id, delayMs = d)
         vClip.showSaved(message ?: "Saved to Clipboard", d)
         if (fresh) go(Mode.CLIPBOARD, clipMs)
-        else {                                       // already open: little squish so the island "swallows" it
+        else {
             cur[0] = max(24f, cur[0] - 12f); cur[1] = max(24f, cur[1] - 8f)
             startLoop(); scheduleHide(clipMs)
         }
@@ -609,7 +724,6 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         cm.setPrimaryClip(cd)
     }
 
-    /** "Tap to Paste": put the item on the clipboard and (if allowed) paste it into the focused field. */
     fun pasteClip(c: Clip) {
         runCatching { setPrimary(c) }.onFailure { toast("Couldn't access the clipboard"); return }
         scheduleHide(clipMs)
@@ -632,7 +746,6 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         ctx.startActivity(Intent.createChooser(send, "Send photo").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    /** Fallback card (preview: "App ignored Drag & Drop → Sharing via Intent"). */
     private fun offerShare(c: Clip) {
         val item = Item("Island", "Drop not supported", "Tap to share the photo with another app", onTap = { shareClip(c) })
         notify(item, expand = true, record = false)
@@ -643,7 +756,6 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         notify(item, expand = true, record = false)
     }
 
-    // ---- drag OUT of the island (long-press a card) ----
     private fun startDragOut(card: View, c: Clip) {
         val cd = if (c.type == "photo") ClipData.newUri(ctx.contentResolver, "photo", ClipStore.uri(ctx, c))
         else ClipData.newPlainText("clip", c.content)
@@ -665,22 +777,19 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         if (c.type == "photo") offerShare(c) else offerPaste(c)
     }
 
-    // ---- drag INTO the island (from chat apps etc.) ----
     private fun restoreTrigger() {
-        tp.width = dp(78).toInt(); tp.height = dp(48).toInt(); tp.y = max(0, (dp(S.y) - dp(8)).toInt())
+        tp.width = dp(78).toInt(); tp.height = dp(48).toInt(); tp.y = max(0, (dp(py) - dp(8)).toInt())
         runCatching { wm.updateViewLayout(trigger, tp) }
     }
 
     private fun onTriggerDrag(e: DragEvent): Boolean {
         when (e.action) {
             DragEvent.ACTION_DRAG_STARTED -> {
-                if (e.localState != null) return false                      // our own card drag
+                if (e.localState != null) return false
                 val d = e.clipDescription
                 dropKind = if (d?.hasMimeType("image/*") == true) "Photo" else "Text"
-                // grow the (invisible) trigger into a drop zone over the top of the screen
-                tp.width = winW; tp.height = dp(S.y + 212).toInt(); tp.y = 0
+                tp.width = winW; tp.height = dp(py + 212).toInt(); tp.y = 0
                 runCatching { wm.updateViewLayout(trigger, tp) }
-                // show the drawer straight away so the user sees where to drop
                 vClip.render()
                 go(Mode.CLIPBOARD, null)
                 vClip.showDrop(true, "Drop here to save $dropKind to Clipboard")
@@ -697,7 +806,6 @@ class Island(private val ctx: Context, private val host: Context? = null) {
 
     private fun handleDrop(e: DragEvent): Boolean {
         val cd = e.clipData ?: return false
-        // Best effort: ask the system for read access to a dropped content:// URI (hidden API, may be unavailable).
         runCatching {
             val cls = Class.forName("android.view.DragAndDropPermissions")
             val p = cls.getMethod("obtain", DragEvent::class.java).invoke(null, e)
@@ -713,9 +821,6 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         return true
     }
 
-    // =====================================================================================
-    // settings preview (sliders)
-    // =====================================================================================
     fun previewSetting(key: String, sample: Item) {
         layout()
         if (key == "secs") return

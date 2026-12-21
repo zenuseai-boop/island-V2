@@ -22,13 +22,32 @@ class NotifListener : NotificationListenerService() {
         push()
     }
 
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        android.os.Handler(mainLooper).post { IslandService.inst?.island?.cards?.downloadGone(sbn.key) }
+    }
+
     override fun onListenerConnected() {
+        inst = this
         runCatching {
             val m = getSystemService(android.media.session.MediaSessionManager::class.java)
             val me = android.content.ComponentName(this, NotifListener::class.java)
             m.addOnActiveSessionsChangedListener({ pick(it) }, me)
             pick(m.getActiveSessions(me))
         }
+    }
+
+    override fun onListenerDisconnected() {
+        if (inst === this) inst = null
+        super.onListenerDisconnected()
+    }
+
+    private fun findReplyAction(n: Notification): Notification.Action? {
+        n.actions?.firstOrNull { !it.remoteInputs.isNullOrEmpty() && it.actionIntent != null }?.let { return it }
+        // Many chat apps (Telegram, WhatsApp, Viber) also attach RemoteInput actions via WearableExtender
+        return runCatching {
+            Notification.WearableExtender(n).actions
+                .firstOrNull { !it.remoteInputs.isNullOrEmpty() && it.actionIntent != null }
+        }.getOrNull()
     }
 
     @Suppress("DEPRECATION")
@@ -42,13 +61,19 @@ class NotifListener : NotificationListenerService() {
         if (max > 0 || x.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE)) {
             val pct = if (max > 0) (x.getInt(Notification.EXTRA_PROGRESS) * 100L / max).toInt() else -1
             android.os.Handler(mainLooper).post {
-                IslandService.inst?.island?.cards?.download(sbn.key, x.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty(),
+                IslandService.inst?.island?.cards?.download(
+                    sbn.key,
+                    x.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty(),
                     x.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty(),
-                    x.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty(), pct,
-                    runCatching { packageManager.getApplicationIcon(sbn.packageName) }.getOrNull(), n.actions?.firstOrNull()?.actionIntent)
+                    x.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty(),
+                    pct,
+                    runCatching { packageManager.getApplicationIcon(sbn.packageName) }.getOrNull(),
+                    n.actions?.firstOrNull()?.actionIntent
+                )
             }
             return
         }
+        android.os.Handler(mainLooper).post { IslandService.inst?.island?.cards?.downloadGone(sbn.key) }
         if ((n.flags and (Notification.FLAG_GROUP_SUMMARY or Notification.FLAG_ONGOING_EVENT)) != 0) return
 
         val brand = Brands.byPkg[sbn.packageName]
@@ -73,12 +98,12 @@ class NotifListener : NotificationListenerService() {
                 val person = last.senderPerson
                 avatar = person?.icon?.loadDrawable(this)
                 val pn = person?.name?.toString()
-                if (!pn.isNullOrBlank() && pn != title) text = "$pn: $text"     // group chat: who said it
+                if (!pn.isNullOrBlank() && pn != title) text = "$pn: $text"
             }
         }
         if (title.isBlank() && text.isBlank()) return
 
-        // show each message only once, newest first (re-posts of older chats are ignored)
+        // Show each message only once, newest first (re-posts of older chats are ignored)
         val sig = "$stamp|$text"
         if (shown[sbn.key] == sig) return
         shown[sbn.key] = sig
@@ -97,12 +122,35 @@ class NotifListener : NotificationListenerService() {
         val appName = brand?.key ?: runCatching { pm.getApplicationLabel(pm.getApplicationInfo(sbn.packageName, 0)).toString() }
             .getOrDefault(sbn.packageName)
         val badge = if (brand == null) runCatching { pm.getApplicationIcon(sbn.packageName) }.getOrNull() else null
+        val replyAction = findReplyAction(n)
 
-        val item = Item(appName, sender, text, avatar, brand, badge, if (stamp > 0) stamp else sbn.postTime, n.contentIntent,
-            reply = n.actions?.firstOrNull { !it.remoteInputs.isNullOrEmpty() })
+        val item = Item(
+            app = appName,
+            sender = sender,
+            msg = text,
+            avatar = avatar,
+            brand = brand,
+            badge = badge,
+            time = if (stamp > 0) stamp else sbn.postTime,
+            open = n.contentIntent,
+            reply = replyAction,
+            sbnKey = sbn.key,
+            important = n.category in listOf(Notification.CATEGORY_CALL, Notification.CATEGORY_MESSAGE, Notification.CATEGORY_ALARM)
+        )
         IslandService.post(this, item)
 
-        // hide Android's own heads-up banner / shade entry: the island replaces it
-        if (S.bool("hidesys", true) && IslandService.inst != null) runCatching { cancelNotification(sbn.key) }
+        // IMPORTANT: Do NOT cancel replyable notifications immediately — cancelling invalidates RemoteInput PendingIntents
+        // on Telegram/Viber/WhatsApp/Messenger! Replyable ones are cancelled cleanly right after reply or swipe-dismiss.
+        if (S.bool("hidesys", true) && IslandService.inst != null && replyAction == null) {
+            runCatching { cancelNotification(sbn.key) }
+        }
+    }
+
+    companion object {
+        @Volatile var inst: NotifListener? = null
+        fun cancelKey(key: String?) {
+            if (key.isNullOrEmpty()) return
+            runCatching { inst?.cancelNotification(key) }
+        }
     }
 }

@@ -20,7 +20,7 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
-/** Settings + permissions + test buttons. Built in code (no layouts) to match the preview's control panel. */
+/** Settings + permissions + Soft Fluid theme + test buttons. */
 class MainActivity : Activity() {
     private lateinit var col: LinearLayout
     private var sampleCounter = 0
@@ -94,10 +94,11 @@ class MainActivity : Activity() {
     }
 
     private fun slider(parent: LinearLayout, label: String, key: String, min: Int, max: Int, step: Int, def: Int,
-                       names: List<String>? = null, unit: String = "dp") {
+                       names: List<String>? = null, unit: String = "dp", onChanged: ((Int) -> Unit)? = null) {
         parent.addView(StepSlider(this, label, min, max, step, def, S.int(key, def).coerceIn(min, max), names, unit) { x ->
             S.put(key, x)
-            IslandService.inst?.island?.previewSetting(key, Samples.notifs()[0])
+            if (onChanged != null) onChanged(x)
+            else IslandService.inst?.island?.previewSetting(key, Samples.notifs()[0])
         })
     }
 
@@ -112,7 +113,7 @@ class MainActivity : Activity() {
         col.removeAllViews()
         col.addView(TextView(this).apply { text = "AndroidIsland"; textSize = 28f; setTextColor(0xFF111111.toInt()); typeface = Typeface.DEFAULT_BOLD })
         col.addView(TextView(this).apply {
-            text = "Dynamic-Island style overlay for punch-hole phones: rich notifications, a volume pill and a two-way clipboard drawer."
+            text = "Dynamic-Island overlay with Zero-Lag Soft Fluid design, quick reply, sleek music player, flashlight slider & compact downloads."
             textSize = 13.5f; setTextColor(0xFF767676.toInt()); setPadding(0, px(4), 0, px(18))
         })
 
@@ -121,12 +122,12 @@ class MainActivity : Activity() {
         permRow(perms, "Display over other apps", overlay, "Required to draw the island") {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         }
-        permRow(perms, "Notification access", listenerOk(), "Telegram, Viber, TikTok…") {
+        permRow(perms, "Notification access", listenerOk(), "Telegram, Viber, TikTok, Music & Downloads") {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }
         if (Build.VERSION.SDK_INT >= 33) {
             val ok = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-            permRow(perms, "Post notifications", ok, "For the \"Island is running\" notice") {
+            permRow(perms, "Post notifications", ok, "For the "Island is running" notice") {
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
             }
         }
@@ -134,13 +135,57 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
 
+        // ---- Theme & Zero-Lag Soft Fluid ----
+        val themeCard = card("Theme · Zero-Lag Soft Fluid")
+        val themeBtns = ArrayList<Button>()
+        val themes = listOf(
+            GlassTheme.CLASSIC to "Classic",
+            GlassTheme.SOFT_DARK to "Soft Fluid Dark",
+            GlassTheme.SOFT_LIGHT to "Soft Fluid Light",
+            GlassTheme.SOFT_AUTO to "Soft Fluid Auto"
+        )
+        fun refreshThemeButtons() {
+            val active = S.theme
+            themeBtns.forEachIndexed { idx, btn ->
+                val id = themes[idx].first
+                val on = id == active
+                val activeBg = if (id == GlassTheme.CLASSIC) 0xFF111111.toInt() else 0xFF6D4CFF.toInt()
+                btn.background = roundBg(if (on) activeBg else 0xFFECEAE5.toInt(), dpf(999))
+                btn.setTextColor(if (on) Color.WHITE else 0xFF222222.toInt())
+            }
+        }
+        themes.forEach { (id, label) ->
+            themeBtns.add(pillBtn(label) {
+                S.put("theme", id)
+                refreshThemeButtons()
+                IslandService.inst?.island?.applyTheme(preview = true)
+            })
+        }
+        refreshThemeButtons()
+        btnRow(themeCard, themeBtns[0], themeBtns[1])
+        btnRow(themeCard, themeBtns[2], themeBtns[3])
+
+        slider(
+            themeCard, "Soft Fluid blur", "glass_blur", 0, 3, 1, 2,
+            listOf("Off (Fastest)", "Low", "Balanced", "Rich"), ""
+        ) {
+            IslandService.inst?.island?.applyTheme(preview = true)
+        }
+        sw(themeCard, "Touch rim shimmer (zero-blur edge light)", "touch_shimmer", true) {
+            IslandService.inst?.island?.applyTheme(preview = false)
+        }
+        hint(
+            themeCard,
+            "Mochi Chat Soft Fluid optical glass: crisp top/bottom light rims + tight zero-blur feathered side rims + single-pass Android 12+ hardware blur for 120fps no-lag performance."
+        )
+
         val isl = card("Island")
         isl.addView(Switch(this).apply {
             text = "Island on"; textSize = 15f; typeface = Typeface.DEFAULT_BOLD; isChecked = S.bool("enabled", false) && overlay
             setPadding(0, px(6), 0, px(10))
             setOnCheckedChangeListener { b, v ->
                 if (v && !overlayOk()) {
-                    Toast.makeText(this@MainActivity, "Allow \"Display over other apps\" first", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, "Allow "Display over other apps" first", Toast.LENGTH_SHORT).show()
                     b.isChecked = false; return@setOnCheckedChangeListener
                 }
                 S.put("enabled", v)
@@ -154,17 +199,25 @@ class MainActivity : Activity() {
         sw(isl, "Clipboard copies", "clip")
         sw(isl, "Volume changes", "vol")
         group(isl, "System notification")
-        sw(isl, "Hide Android's own banner (dismisses the original notification)", "hidesys")
+        sw(isl, "Hide Android's own banner (keeps replyable chats active until replied)", "hidesys")
+        slider(isl, "Landscape notifications", "land", 0, 2, 1, 1, listOf("Hidden", "Important only", "All"), "")
+        slider(isl, "Landscape position, left / right", "lx", -300, 300, 2, 0)
+        slider(isl, "Landscape position, from top", "ly", 0, 80, 1, 4)
         group(isl, "Clipboard drawer")
         sw(isl, "Auto-paste when Accessibility is on", "autopaste")
 
         val how = card("How to use")
-        hint(how, "• Tap the punch-hole: show the latest notification.\n" +
-            "• Hold the punch-hole: recent notifications as a stack, with a round clipboard bubble beside it. Tap the bubble to open the clipboard.\n" +
-            "• Swipe down on the punch-hole, or add the Quick Settings tile \"Clipboard\": open the clipboard directly.\n" +
-            "• Swipe a notification left / right: older ones appear stacked behind it. Swipe up: close.\n" +
-            "• Clipboard: swipe up to close. Long-press a card, then drag it into another app.\n" +
-            "• Save things in: copy them, or use Share → \"Save to Mochi Island\" (also in the text-selection menu), or drag a photo / text up to the island from apps that support dragging (Chrome, Photos, Files…).")
+        hint(how, "• Tap the punch-hole: show the latest notification.
+" +
+            "• Hold the punch-hole: recent notifications as a stack + clipboard bubble.
+" +
+            "• Swipe down on the punch-hole or tap Quick Settings tile "Clipboard": open clipboard.
+" +
+            "• Tap "↩ Reply" on an expanded notification to reply inline without leaving your app.
+" +
+            "• Turn on Flashlight: slide to adjust brightness (or slide left / tap ⏻ to turn off). Shrinks to a mini Flash pill while on.
+" +
+            "• Compact Download pill: tap to expand, long-press to dismiss.")
 
         val phys = card("Island physics & geometry")
         group(phys, "Position")
@@ -180,21 +233,50 @@ class MainActivity : Activity() {
         slider(phys, "Speed", "speed", 0, 4, 1, 2, listOf("Calm", "Soft", "Normal", "Snappy", "Quick"))
         slider(phys, "Bounce", "bounce", 0, 4, 1, 2, listOf("None", "Low", "Medium", "High", "Max"))
         slider(phys, "Display time", "secs", 2, 8, 1, 4, unit = "s")
-        hint(phys, "Turn \"Island on\" to preview changes live on your punch-hole.")
+        hint(phys, "Turn "Island on" to preview changes live on your punch-hole.")
 
         val test = card("Test")
         val n = Samples.notifs()
-        btnRow(test, pillBtn("Zayar Lin · Telegram", 0xFF2563EB.toInt()) { IslandService.post(this, n[0].copy(time = System.currentTimeMillis())) },
-            pillBtn("Aye Aye · Viber", 0xFF7360F2.toInt()) { IslandService.post(this, n[1].copy(time = System.currentTimeMillis())) })
-        btnRow(test, pillBtn("Ko Min · TikTok", 0xFFFE2C55.toInt()) { IslandService.post(this, n[2].copy(time = System.currentTimeMillis())) },
-            pillBtn("Open Clipboard", 0xFF111111.toInt()) { withIsland { it.openClipboard() } })
-        btnRow(test, pillBtn("Vol −", 0xFFECEAE5.toInt(), 0xFF111111.toInt()) { IslandService.inst?.stepVolume(false) ?: needIsland() },
-            pillBtn("Vol +", 0xFFECEAE5.toInt(), 0xFF111111.toInt()) { IslandService.inst?.stepVolume(true) ?: needIsland() })
-        btnRow(test, pillBtn("+ Add sample clip", 0xFFECEAE5.toInt(), 0xFF111111.toInt()) { addSampleClip() },
-            pillBtn("Clear clips", 0xFFECEAE5.toInt(), 0xFF111111.toInt()) { ClipStore.clear(this); withIsland { it.openClipboard() } })
+        btnRow(
+            test,
+            pillBtn("Zayar Lin · Reply", 0xFF2563EB.toInt()) {
+                val item = n[0].copy(
+                    time = System.currentTimeMillis(),
+                    onDemoReply = { txt -> Toast.makeText(this, "Replied to Zayar Lin: $txt", Toast.LENGTH_SHORT).show() }
+                )
+                withIsland { it.notify(item, expand = true) }
+            },
+            pillBtn("Aye Aye · Viber", 0xFF7360F2.toInt()) {
+                val item = n[1].copy(
+                    time = System.currentTimeMillis(),
+                    onDemoReply = { txt -> Toast.makeText(this, "Replied to Aye Aye: $txt", Toast.LENGTH_SHORT).show() }
+                )
+                withIsland { it.notify(item, expand = true) }
+            }
+        )
+        btnRow(
+            test,
+            pillBtn("Music Card", 0xFF181822.toInt()) { withIsland { it.cards.showDemoMusic() } },
+            pillBtn("Flashlight", 0xFFD97706.toInt()) { withIsland { it.cards.toggleRealTorch() } }
+        )
+        btnRow(
+            test,
+            pillBtn("Download", 0xFF16A34A.toInt()) { withIsland { it.cards.showDemoDownload() } },
+            pillBtn("Open Clipboard", 0xFF111111.toInt()) { withIsland { it.openClipboard() } }
+        )
+        btnRow(
+            test,
+            pillBtn("Vol −", 0xFFECEAE5.toInt(), 0xFF111111.toInt()) { IslandService.inst?.stepVolume(false) ?: needIsland() },
+            pillBtn("Vol +", 0xFFECEAE5.toInt(), 0xFF111111.toInt()) { IslandService.inst?.stepVolume(true) ?: needIsland() }
+        )
+        btnRow(
+            test,
+            pillBtn("+ Add sample clip", 0xFFECEAE5.toInt(), 0xFF111111.toInt()) { addSampleClip() },
+            pillBtn("Clear clips", 0xFFECEAE5.toInt(), 0xFF111111.toInt()) { ClipStore.clear(this); withIsland { it.openClipboard() } }
+        )
 
         col.addView(TextView(this).apply {
-            text = "AndroidIsland 2.1.0 · see README for build & usage"; textSize = 11.5f; setTextColor(0xFF9A9A9A.toInt()); gravity = Gravity.CENTER
+            text = "AndroidIsland 2.3.1 · Zero-Lag Soft Fluid"; textSize = 11.5f; setTextColor(0xFF9A9A9A.toInt()); gravity = Gravity.CENTER
             setPadding(0, px(6), 0, 0)
         })
 

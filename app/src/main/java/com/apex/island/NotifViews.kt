@@ -18,6 +18,11 @@ private fun TextView.style(sp: Float, color: Int, bold: Boolean, lines: Int) {
     maxLines = lines; ellipsize = TextUtils.TruncateAt.END
 }
 
+private fun TextView.applyShadow(ctx: Context, shadowColor: Int) {
+    if (shadowColor != 0) setShadowLayer(ctx.dpf(4), 0f, ctx.dpf(1), shadowColor)
+    else setShadowLayer(0f, 0f, 0f, 0)
+}
+
 private fun dotView(ctx: Context, sizeDp: Int): View = View(ctx).apply {
     layoutParams = LinearLayout.LayoutParams(ctx.dpi(sizeDp), ctx.dpi(sizeDp))
 }
@@ -27,7 +32,7 @@ private fun paintDot(v: View, color: Int) {
 }
 
 /** Small pill content: avatar · name · colour dot. */
-class NotifCompactView(ctx: Context) : LinearLayout(ctx) {
+class NotifCompactView(private val ctx: Context) : LinearLayout(ctx) {
     private val avatar = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP; ovalClip(this) }
     private val name = TextView(ctx).apply { style(12.5f, Color.WHITE, true, 1); includeFontPadding = false }
     private val dot = dotView(ctx, 6)
@@ -38,6 +43,11 @@ class NotifCompactView(ctx: Context) : LinearLayout(ctx) {
         addView(avatar, LayoutParams(ctx.dpi(22), ctx.dpi(22)))
         addView(name, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = ctx.dpi(8); marginEnd = ctx.dpi(8) })
         addView(dot)
+    }
+
+    fun applyTheme(p: GlassTheme.Palette) {
+        name.setTextColor(p.fgPrimary)
+        name.applyShadow(ctx, p.textShadowColor)
     }
 
     fun bind(item: Item) {
@@ -53,7 +63,7 @@ class NotifCompactView(ctx: Context) : LinearLayout(ctx) {
     }
 }
 
-/** Rich notification: avatar + app badge · sender / message · time / dot / counter. */
+/** Rich notification: avatar + app badge · sender / message · time+dot / counter / crisp Reply pill. */
 class NotifExpandedView(private val ctx: Context) : LinearLayout(ctx) {
     private val avatar = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP; ovalClip(this) }
     private val badge = FrameLayout(ctx)
@@ -62,16 +72,27 @@ class NotifExpandedView(private val ctx: Context) : LinearLayout(ctx) {
     private val msg = TextView(ctx).apply { style(12.5f, 0xFF45454C.toInt(), false, 2) }
     private val time = TextView(ctx).apply { style(11f, 0xFF6E6E73.toInt(), false, 1); includeFontPadding = false }
     private val dot = dotView(ctx, 7)
-    private val count = TextView(ctx).apply { style(10f, 0xFF6E6E73.toInt(), false, 1); includeFontPadding = false }
+    private val count = TextView(ctx).apply { style(10f, 0xFF6E6E73.toInt(), false, 1); includeFontPadding = false; visibility = GONE }
     private val meta = LinearLayout(ctx)
     private val body = LinearLayout(ctx)
 
     var onReply: ((Item) -> Unit)? = null
-    private val replyBtn = TextView(ctx).apply { style(12f, 0xFF111114.toInt(), true, 1); text = "↩ Reply"; setPadding(ctx.dpi(8), ctx.dpi(6), ctx.dpi(2), ctx.dpi(6)) }
+    private val replyBtn = TextView(ctx).apply {
+        style(11.5f, 0xFF111114.toInt(), true, 1)
+        text = "↩ Reply"
+        gravity = Gravity.CENTER
+        setPadding(ctx.dpi(10), ctx.dpi(5), ctx.dpi(10), ctx.dpi(5))
+        includeFontPadding = false
+        isClickable = true
+        isFocusable = false
+    }
+    private var badgeBorderColor = Color.BLACK
+    private var lastItem: Item? = null
+    private var lastCounter = ""
 
     init {
         orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false
-        setPadding(ctx.dpi(14), ctx.dpi(12), ctx.dpi(16), ctx.dpi(12))
+        setPadding(ctx.dpi(14), ctx.dpi(10), ctx.dpi(14), ctx.dpi(10))
 
         val wrap = FrameLayout(ctx).apply { clipChildren = false; clipToPadding = false }
         wrap.addView(avatar, FrameLayout.LayoutParams(ctx.dpi(44), ctx.dpi(44)))
@@ -86,26 +107,57 @@ class NotifExpandedView(private val ctx: Context) : LinearLayout(ctx) {
         body.addView(msg, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = ctx.dpi(2) })
         addView(body, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = ctx.dpi(12) })
 
+        // Compact right-hand meta column: top row [time · dot], optional counter, and cleanly fitted Reply pill!
         meta.orientation = VERTICAL; meta.gravity = Gravity.END or Gravity.CENTER_VERTICAL
-        meta.addView(time)
-        meta.addView(dot, LayoutParams(ctx.dpi(7), ctx.dpi(7)).apply { topMargin = ctx.dpi(6) })
-        meta.addView(count, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { topMargin = ctx.dpi(4) })
-        meta.addView(replyBtn)
+        val topMeta = LinearLayout(ctx).apply {
+            orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(time)
+            addView(dot, LayoutParams(ctx.dpi(7), ctx.dpi(7)).apply { marginStart = ctx.dpi(6) })
+        }
+        meta.addView(topMeta)
+        meta.addView(count, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { topMargin = ctx.dpi(2) })
+        meta.addView(replyBtn, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { topMargin = ctx.dpi(5) })
         addView(meta, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = ctx.dpi(8) })
     }
 
+    fun applyTheme(p: GlassTheme.Palette) {
+        if (p.isSoftFluid) {
+            sender.setTextColor(p.fgPrimary)
+            msg.setTextColor(p.fgSecondary)
+            time.setTextColor(p.fgMuted)
+            count.setTextColor(p.fgMuted)
+            sender.applyShadow(ctx, p.textShadowColor)
+            msg.applyShadow(ctx, p.textShadowColor)
+            replyBtn.setTextColor(p.chipText)
+            replyBtn.background = roundBg(p.chipBg, ctx.dpf(999), if (p.chipStroke != 0) ctx.dpi(1) else 0, p.chipStroke)
+            badgeBorderColor = p.badgeBorder
+        } else {
+            sender.setTextColor(0xFF111114.toInt())
+            msg.setTextColor(0xFF45454C.toInt())
+            time.setTextColor(0xFF6E6E73.toInt())
+            count.setTextColor(0xFF6E6E73.toInt())
+            sender.applyShadow(ctx, 0)
+            msg.applyShadow(ctx, 0)
+            replyBtn.setTextColor(0xFF111114.toInt())
+            replyBtn.background = roundBg(0x16000000, ctx.dpf(999))
+            badgeBorderColor = Color.BLACK
+        }
+        lastItem?.let { bind(it, lastCounter) }
+    }
+
     fun bind(item: Item, counter: String) {
+        lastItem = item; lastCounter = counter
         avatar.setImageDrawable(item.avatar ?: InitialsDrawable(item.sender.ifBlank { item.app }))
         val brand = item.brand
         when {
             brand != null -> {
                 badge.visibility = VISIBLE
-                badge.background = roundBg(brand.bg, ctx.dpf(6), ctx.dpi(2), Color.BLACK)
+                badge.background = roundBg(brand.bg, ctx.dpf(6), ctx.dpi(2), badgeBorderColor)
                 glyph.setImageResource(brand.glyph); glyph.layoutParams = FrameLayout.LayoutParams(ctx.dpi(11), ctx.dpi(11), Gravity.CENTER)
             }
             item.badge != null -> {
                 badge.visibility = VISIBLE
-                badge.background = roundBg(0xFF222222.toInt(), ctx.dpf(6), ctx.dpi(2), Color.BLACK)
+                badge.background = roundBg(0xFF222222.toInt(), ctx.dpf(6), ctx.dpi(2), badgeBorderColor)
                 glyph.setImageDrawable(item.badge); glyph.layoutParams = FrameLayout.LayoutParams(ctx.dpi(14), ctx.dpi(14), Gravity.CENTER)
             }
             else -> badge.visibility = GONE
@@ -115,7 +167,8 @@ class NotifExpandedView(private val ctx: Context) : LinearLayout(ctx) {
         time.text = Fx.ago(item.time)
         paintDot(dot, item.dot)
         count.text = counter
-        replyBtn.visibility = if (item.reply != null) VISIBLE else GONE
+        count.visibility = if (counter.isNotEmpty()) VISIBLE else GONE
+        replyBtn.visibility = if (item.canReply) VISIBLE else GONE
         replyBtn.setOnClickListener { onReply?.invoke(item) }
     }
 
