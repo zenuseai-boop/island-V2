@@ -127,7 +127,7 @@ class MainActivity : Activity() {
         }
         if (Build.VERSION.SDK_INT >= 33) {
             val ok = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-            permRow(perms, "Post notifications", ok, "For the "Island is running" notice") {
+            permRow(perms, "Post notifications", ok, "For the \"Island is running\" notice") {
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
             }
         }
@@ -185,7 +185,7 @@ class MainActivity : Activity() {
             setPadding(0, px(6), 0, px(10))
             setOnCheckedChangeListener { b, v ->
                 if (v && !overlayOk()) {
-                    Toast.makeText(this@MainActivity, "Allow "Display over other apps" first", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, "Allow \"Display over other apps\" first", Toast.LENGTH_SHORT).show()
                     b.isChecked = false; return@setOnCheckedChangeListener
                 }
                 S.put("enabled", v)
@@ -207,16 +207,11 @@ class MainActivity : Activity() {
         sw(isl, "Auto-paste when Accessibility is on", "autopaste")
 
         val how = card("How to use")
-        hint(how, "• Tap the punch-hole: show the latest notification.
-" +
-            "• Hold the punch-hole: recent notifications as a stack + clipboard bubble.
-" +
-            "• Swipe down on the punch-hole or tap Quick Settings tile "Clipboard": open clipboard.
-" +
-            "• Tap "↩ Reply" on an expanded notification to reply inline without leaving your app.
-" +
-            "• Turn on Flashlight: slide to adjust brightness (or slide left / tap ⏻ to turn off). Shrinks to a mini Flash pill while on.
-" +
+        hint(how, "• Tap the punch-hole: show the latest notification.\n" +
+            "• Hold the punch-hole: recent notifications as a stack + clipboard bubble.\n" +
+            "• Swipe down on the punch-hole or tap Quick Settings tile \"Clipboard\": open clipboard.\n" +
+            "• Tap \"↩ Reply\" on an expanded notification to reply inline without leaving your app.\n" +
+            "• Turn on Flashlight: slide to adjust brightness (or slide left / tap ⏻ to turn off). Shrinks to a mini Flash pill while on.\n" +
             "• Compact Download pill: tap to expand, long-press to dismiss.")
 
         val phys = card("Island physics & geometry")
@@ -233,7 +228,7 @@ class MainActivity : Activity() {
         slider(phys, "Speed", "speed", 0, 4, 1, 2, listOf("Calm", "Soft", "Normal", "Snappy", "Quick"))
         slider(phys, "Bounce", "bounce", 0, 4, 1, 2, listOf("None", "Low", "Medium", "High", "Max"))
         slider(phys, "Display time", "secs", 2, 8, 1, 4, unit = "s")
-        hint(phys, "Turn "Island on" to preview changes live on your punch-hole.")
+        hint(phys, "Turn \"Island on\" to preview changes live on your punch-hole.")
 
         val test = card("Test")
         val n = Samples.notifs()
