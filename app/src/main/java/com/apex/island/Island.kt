@@ -36,7 +36,7 @@ import kotlin.math.sqrt
  * notification (compact / expanded), volume, clipboard drawer.
  */
 class Island(private val ctx: Context, private val host: Context? = null) {
-    enum class Mode { HIDDEN, COMPACT, EXPANDED, VOLUME, CLIPBOARD }
+    enum class Mode { HIDDEN, COMPACT, EXPANDED, VOLUME, CLIPBOARD, CARD }
 
     /** [host] = the accessibility service when enabled: its TYPE_ACCESSIBILITY_OVERLAY windows sit above the status bar. */
     private val wm = (host ?: ctx).getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -78,6 +78,28 @@ class Island(private val ctx: Context, private val host: Context? = null) {
     /** Called while the user scrubs the volume pill (percent 0..100). */
     var onVolumeScrub: ((Int) -> Unit)? = null
 
+    private val vCard = FrameLayout(ctx)
+    private var cardH = 56
+    private var blur: Blur? = null
+    private var cardBg = 0
+    private var cardW = 320
+    val cards by lazy { Cards(ctx, this) }
+    val shown: View? get() = if (mode == Mode.CARD) vCard.getChildAt(0) else null
+    fun card(v: View, hDp: Int, hideMs: Long?, bg: Int, wDp: Int = 320) {
+        val fresh = shown !== v
+        if (fresh) { vCard.removeAllViews(); vCard.addView(v, FrameLayout.LayoutParams(-1, -1)) }
+        cardH = hDp; cardBg = bg; cardW = wDp
+        go(Mode.CARD, hideMs)
+        if (fresh) Fx.seq(v, 40, 420, 10f, 0.94f, 4f)
+    }
+    fun hold() = h.removeCallbacks(hideRun)
+    fun release(ms: Long) = scheduleHide(ms)
+    fun close() { go(Mode.HIDDEN, null); vCard.removeAllViews() }
+    fun focus(on: Boolean) {
+        rp.flags = if (on) rp.flags and LP.FLAG_NOT_FOCUSABLE.inv() else rp.flags or LP.FLAG_NOT_FOCUSABLE
+        runCatching { wm.updateViewLayout(root, rp) }
+    }
+
     // ---- spring state (dp units): w h r a ----
     private val cur = floatArrayOf(24f, 24f, 12f, 0f)
     private val vel = FloatArray(4)
@@ -86,7 +108,7 @@ class Island(private val ctx: Context, private val host: Context? = null) {
     private var lastNs = 0L
     private val frame = Choreographer.FrameCallback { now -> stepFrame(now) }
 
-    private val hideRun = Runnable { go(Mode.HIDDEN, null) }
+    private val hideRun = Runnable { if (!cards.restoreMusic()) go(Mode.HIDDEN, null) }
     private val secsMs get() = S.secs * 1000L
     private val clipMs get() = (S.secs + 4) * 1000L
 
@@ -108,7 +130,7 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         rp = overlay(winW, dp(40).toInt(), false)
         tp = overlay(dp(78).toInt(), dp(48).toInt(), true)
 
-        listOf<View>(vCompact, vExp, vVol, vClip).forEach {
+        listOf<View>(vCompact, vExp, vVol, vClip, vCard).forEach {
             it.visibility = View.GONE
             content.addView(it, FrameLayout.LayoutParams(-1, -1))
         }
@@ -174,14 +196,19 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         }
         trigger.setOnDragListener { _, e -> onTriggerDrag(e) }
 
+        vExp.onReply = { cards.reply(it) }
+        blur = Blur(host ?: ctx, wtype)
         wm.addView(root, rp)
         wm.addView(trigger, tp)
         attached = true
         layout()
         paint()
+        cards.restoreMusic()
     }
 
     fun detach() {
+        if (attached) cards.release()
+        blur?.release(); blur = null
         h.removeCallbacksAndMessages(null)
         Choreographer.getInstance().removeFrameCallback(frame)
         looping = false
@@ -219,6 +246,7 @@ class Island(private val ctx: Context, private val host: Context? = null) {
             Mode.EXPANDED -> { w = min(S.ew.toFloat(), avail); hh = 78f; a = 1f }
             Mode.VOLUME -> { w = min(186f, avail); hh = 36f; a = 1f }
             Mode.CLIPBOARD -> { w = min(S.kw.toFloat(), avail); hh = 196f; a = 1f }
+            Mode.CARD -> { w = min(cardW.toFloat(), avail); hh = cardH.toFloat(); a = 1f }
             Mode.HIDDEN -> {}
         }
         val r = if (m == Mode.HIDDEN) 12f else min(S.cr.toFloat(), hh / 2f)
@@ -236,7 +264,7 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         lastNs = now
         dt = dt.coerceIn(0.001f, 0.032f)
         val k = S.stiffness
-        val c = 2f * S.damping * sqrt(k)
+        val c = 2f * max(S.damping, 0.86f) * sqrt(k)
         val sub = max(1, ceil(dt / 0.004f).toInt())
         val hh = dt / sub
         var active = false
@@ -264,6 +292,8 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         pill.alpha = cur[3].coerceIn(0f, 1f)
         pill.visibility = if (cur[3] > 0.002f) View.VISIBLE else View.INVISIBLE
         paintAux(w, hgt)
+        val top = (pill.layoutParams as FrameLayout.LayoutParams).topMargin
+        blur?.update(rp.x, top, w, hgt, max(0f, min(cur[2], cur[1] / 2f)) * density, mode != Mode.HIDDEN && cur[3] > 0.5f)
     }
 
     private fun ghostAlpha(x: Float): Float {
@@ -275,7 +305,10 @@ class Island(private val ctx: Context, private val host: Context? = null) {
 
     /** Stack of faded, blurred cards behind the island (they glide forward while swiping) + the clipboard bubble. */
     private fun paintAux(wPx: Int, hPx: Int) {
-        val n = if (mode == Mode.EXPANDED) min(4, hist.size - 1) else 0
+        val n = if (mode == Mode.EXPANDED) min(2, hist.size - 1) else 0
+        val y = dp(S.y)
+        (pill.layoutParams as FrameLayout.LayoutParams).topMargin = (y + n * dp(7) * stackAmt).toInt()
+        pill.requestLayout()
         val rad = max(0f, min(cur[2], cur[1] / 2f)) * density
         for (k in 1..4) {
             val g = ghosts[k - 1]
@@ -283,9 +316,10 @@ class Island(private val ctx: Context, private val host: Context? = null) {
             if (stackAmt > 0.01f && k <= n && pos > 0.02f) {
                 val lp = g.layoutParams as FrameLayout.LayoutParams
                 val gw = max(1, wPx - (pos * dp(18)).toInt())
-                val tm = (dp(S.y) + pos * dp(7) * stackAmt).toInt()
+                val tm = (y + (n - pos) * dp(7) * stackAmt).toInt()
                 if (lp.width != gw || lp.height != hPx || lp.topMargin != tm) { lp.width = gw; lp.height = hPx; lp.topMargin = tm; g.layoutParams = lp }
                 g.setRadiusPx(rad)
+                g.setBackgroundColor(0x99F4F8FF.toInt())
                 g.alpha = (ghostAlpha(pos) * stackAmt * cur[3]).coerceIn(0f, 1f)
                 g.visibility = View.VISIBLE
             } else g.visibility = View.GONE
@@ -343,6 +377,13 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         vCompact.visibility = if (m == Mode.COMPACT) View.VISIBLE else View.GONE
         vExp.visibility = if (m == Mode.EXPANDED) View.VISIBLE else View.GONE
         vVol.visibility = if (m == Mode.VOLUME) View.VISIBLE else View.GONE
+        vCard.visibility = if (m == Mode.CARD) View.VISIBLE else View.GONE
+        val solid = blur?.available != true
+        pill.setBackgroundColor(when (m) {
+            Mode.EXPANDED -> if (solid) 0xF5F4F8FF.toInt() else 0xCCF4F8FF.toInt()
+            Mode.CARD -> cardBg
+            else -> 0xFF000000.toInt()
+        })
         vClip.visibility = if (m == Mode.CLIPBOARD) View.VISIBLE else View.GONE
     }
 
@@ -385,15 +426,16 @@ class Island(private val ctx: Context, private val host: Context? = null) {
     }
 
     /** Show a notification. [record] = false for transient island messages that shouldn't enter history. */
-    fun notify(item: Item, expand: Boolean = true, record: Boolean = true) {
+    fun notify(item: Item, expand: Boolean? = null, record: Boolean = true) {
         if (record) {
             hist.add(0, item)
             while (hist.size > 8) hist.removeAt(hist.size - 1)
             idx = 0
         }
         bindNotif(item)
-        setAux(false, false)                       // a fresh notification is shown alone, no stack
-        go(if (expand) Mode.EXPANDED else Mode.COMPACT, secsMs, replay = true, pulse = true)
+        if (cards.replying) return
+        go(if (expand ?: !record) Mode.EXPANDED else Mode.COMPACT, secsMs, replay = true, pulse = true)
+        setAux(hist.size > 1, false)
     }
 
     // ---- swipe through older notifications: finger-follow, fly-out, next card rises from the stack ----
@@ -531,7 +573,7 @@ class Island(private val ctx: Context, private val host: Context? = null) {
     // volume
     // =====================================================================================
     fun showVolume(pct: Int) {
-        if (vVol.isScrubbing) return
+        if (vVol.isScrubbing || cards.replying) return
         vVol.setLevel(pct)
         if (mode != Mode.VOLUME) go(Mode.VOLUME, 2400) else scheduleHide(2400)
     }

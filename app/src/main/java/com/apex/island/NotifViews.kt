@@ -58,13 +58,16 @@ class NotifExpandedView(private val ctx: Context) : LinearLayout(ctx) {
     private val avatar = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP; ovalClip(this) }
     private val badge = FrameLayout(ctx)
     private val glyph = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_INSIDE }
-    private val sender = TextView(ctx).apply { style(14f, Color.WHITE, true, 1); includeFontPadding = false }
-    private val msg = TextView(ctx).apply { style(12.5f, 0xFFD4D4D8.toInt(), false, 2) }
-    private val time = TextView(ctx).apply { style(11f, 0xFF8E8E93.toInt(), false, 1); includeFontPadding = false }
+    private val sender = TextView(ctx).apply { style(14f, 0xFF111114.toInt(), true, 1); includeFontPadding = false }
+    private val msg = TextView(ctx).apply { style(12.5f, 0xFF45454C.toInt(), false, 2) }
+    private val time = TextView(ctx).apply { style(11f, 0xFF6E6E73.toInt(), false, 1); includeFontPadding = false }
     private val dot = dotView(ctx, 7)
     private val count = TextView(ctx).apply { style(10f, 0xFF6E6E73.toInt(), false, 1); includeFontPadding = false }
     private val meta = LinearLayout(ctx)
     private val body = LinearLayout(ctx)
+
+    var onReply: ((Item) -> Unit)? = null
+    private val replyBtn = TextView(ctx).apply { style(12f, 0xFF111114.toInt(), true, 1); text = "↩ Reply"; setPadding(ctx.dpi(8), ctx.dpi(6), ctx.dpi(2), ctx.dpi(6)) }
 
     init {
         orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false
@@ -87,6 +90,7 @@ class NotifExpandedView(private val ctx: Context) : LinearLayout(ctx) {
         meta.addView(time)
         meta.addView(dot, LayoutParams(ctx.dpi(7), ctx.dpi(7)).apply { topMargin = ctx.dpi(6) })
         meta.addView(count, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { topMargin = ctx.dpi(4) })
+        meta.addView(replyBtn)
         addView(meta, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = ctx.dpi(8) })
     }
 
@@ -111,6 +115,8 @@ class NotifExpandedView(private val ctx: Context) : LinearLayout(ctx) {
         time.text = Fx.ago(item.time)
         paintDot(dot, item.dot)
         count.text = counter
+        replyBtn.visibility = if (item.reply != null) VISIBLE else GONE
+        replyBtn.setOnClickListener { onReply?.invoke(item) }
     }
 
     /** Avatar → badge → sender → message → time/dot, each with the soft blur reveal. */

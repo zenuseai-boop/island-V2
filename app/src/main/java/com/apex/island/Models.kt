@@ -25,7 +25,8 @@ data class Item(
     val badge: Drawable? = null,          // app icon for apps without a brand glyph
     val time: Long = System.currentTimeMillis(),
     val open: PendingIntent? = null,
-    val onTap: (() -> Unit)? = null
+    val onTap: (() -> Unit)? = null,
+    val reply: android.app.Notification.Action? = null
 ) {
     val dot: Int get() = brand?.dot ?: 0xFF9CA3AF.toInt()
 }
