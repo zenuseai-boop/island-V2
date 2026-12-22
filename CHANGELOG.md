@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.4.0
+- Added **Battery & Charging Island** (`BatteryViews.kt`) modeled faithfully after the "My Energy" Soft Fluid design:
+  - **Compact Battery Island** (`bat_mini`): left side shows a 3D frosted horizontal battery with glowing liquid fill; right side shows percentage (`18%` / `60%` / `80%`) and **smoothly morphs into a glowing ⚡ lightning bolt** when charging starts.
+  - **Full Battery Card** (`bat_card`): expands smoothly on tap with Soft Fluid translucent glass + top-down **Green (>60%) / Yellow-Amber (21–60%) / Coral-Red (≤20%)** optical tints, **drifting glowing background energy particles** (zero `BlurMaskFilter` for 120fps no-lag performance), centered 3D frosted battery with dual-clip high-contrast percentage, live status row (`Charging · Fast` / `Low battery` · `% used`), and `Energy | Details` glass pill switcher.
+  - Wired real Android `ACTION_BATTERY_CHANGED`, `ACTION_POWER_CONNECTED`, and `ACTION_POWER_DISCONNECTED` listeners in `IslandService.kt` with automatic low-battery alerts (20%, 15%, 10%, 5%) and persistent charging mini-island option.
+  - Added `bat_mini` and `bat_card` to `CustomizeActivity.kt`, plus Settings toggles and interactive demo buttons (`Charging Anim`, `Low Battery`, `Battery Card`) in `MainActivity.kt` and `preview/index.html`.
+
 ## 2.3.1
 - **Fixed Music Card Close / Dismiss**:
   - Added smooth swipe-up to close on the Music Card (and Download / Flashlight cards) in both Android (`Island.kt` / `Cards.kt`) and browser preview (`preview/index.html`).

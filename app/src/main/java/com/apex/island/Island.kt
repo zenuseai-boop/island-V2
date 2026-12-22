@@ -115,6 +115,7 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         go(Mode.CARD, hideMs)
         if (fresh) Fx.seq(v, 40, 420, 8f, 0.94f, 4f)
     }
+    fun refresh() = paint()
     fun hold() = h.removeCallbacks(hideRun)
     fun release(ms: Long) = scheduleHide(ms)
     fun close() { go(Mode.HIDDEN, null); vCard.removeAllViews() }
@@ -157,6 +158,11 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         }
     }
 
+    fun shade(open: Boolean) {
+        val v = if (open) View.GONE else View.VISIBLE
+        root.visibility = v; trigger.visibility = v
+    }
+
     fun attach() {
         rp = overlay(winW, dp(40).toInt(), false)
         tp = overlay(dp(78).toInt(), dp(48).toInt(), true)
@@ -178,6 +184,7 @@ class Island(private val ctx: Context, private val host: Context? = null) {
                 when {
                     cards.replying -> { cards.closeReply(); true }
                     mode == Mode.CARD && cards.isMusicExpanded -> { cards.collapseMusicIfExpanded(); true }
+                    mode == Mode.CARD && cards.isBatteryExpanded -> { cards.collapseBatteryIfExpanded(); true }
                     else -> false
                 }
             } else false
@@ -320,6 +327,12 @@ class Island(private val ctx: Context, private val host: Context? = null) {
     // =====================================================================================
     // spring engine
     // =====================================================================================
+    private fun key(m: Mode) = when (m) {
+        Mode.COMPACT -> "compact"; Mode.EXPANDED -> "expanded"; Mode.VOLUME -> "volume"
+        Mode.CLIPBOARD -> "clipboard"; Mode.CARD -> cards.shownKey; else -> ""
+    }
+    private fun own(n: String, d: Int): Int { val k = key(mode); return if (k.isEmpty()) d else S.int("c_${k}_$n", d) }
+
     private fun target(m: Mode): FloatArray {
         val avail = screenDp - 16f
         var w = 24f; var hh = 24f; var a = 0f
@@ -335,7 +348,14 @@ class Island(private val ctx: Context, private val host: Context? = null) {
             Mode.CARD -> { w = min(cardW.toFloat(), avail); hh = cardH.toFloat(); a = 1f }
             Mode.HIDDEN -> {}
         }
-        val r = if (m == Mode.HIDDEN) 12f else min(S.cr.toFloat(), hh / 2f)
+        var base = if (m == Mode.CARD && cardH > 60) S.int("cr_card", 24) else S.cr
+        val k = key(m)
+        if (k.isNotEmpty()) {
+            w = min(S.int("c_${k}_w", w.toInt()).toFloat(), avail)
+            hh = S.int("c_${k}_h", hh.toInt()).toFloat()
+            base = S.int("c_${k}_r", base)
+        }
+        val r = if (m == Mode.HIDDEN) 12f else min(base.toFloat(), hh / 2f)
         return floatArrayOf(w, hh, r, a)
     }
 
@@ -350,7 +370,7 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         lastNs = now
         dt = dt.coerceIn(0.001f, 0.032f)
         val k = S.stiffness
-        val c = 2f * max(S.damping, 0.86f) * sqrt(k)
+        val c = 2f * max(S.damping * 0.84f, 0.68f) * sqrt(k)
         val sub = max(1, ceil(dt / 0.004f).toInt())
         val hh = dt / sub
         var active = false
@@ -365,6 +385,9 @@ class Island(private val ctx: Context, private val host: Context? = null) {
             val vTol = if (alpha) 0.01f else 0.2f
             if (abs(x - g) > tol || abs(v) > vTol) active = true else { cur[i] = g; vel[i] = 0f }
         }
+        val far = if (active && mode == Mode.CARD) ((kotlin.math.abs(cur[0] - tgt[0]) + kotlin.math.abs(cur[1] - tgt[1])) / 160f).coerceIn(0f, 1f) else 0f
+        vCard.alpha = 1f - far * 0.85f
+        setBlur(vCard, far * 14f * density)
         paint(exactBlur = !active)
         if (active) Choreographer.getInstance().postFrameCallback(frame) else { looping = false; onSettled() }
     }
@@ -375,6 +398,14 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         return mode == Mode.EXPANDED || (mode == Mode.CARD && ((cardBg ushr 24) in 1..254))
     }
 
+    private val pctDot by lazy {
+        android.widget.TextView(ctx).apply {
+            gravity = Gravity.CENTER; textSize = 11f; setTextColor(-1)
+            background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(0xFF000000.toInt()) }
+            root.addView(this, FrameLayout.LayoutParams(ctx.dpi(36), ctx.dpi(36), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        }
+    }
+
     private fun paint(exactBlur: Boolean = false) {
         val lp = pill.layoutParams as FrameLayout.LayoutParams
         val w = max(1, (cur[0] * density).toInt())
@@ -382,15 +413,24 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         val radPx = max(0f, min(cur[2], cur[1] / 2f)) * density
         if (lp.width != w || lp.height != hgt) { lp.width = w; lp.height = hgt; pill.layoutParams = lp }
         pill.setRadiusPx(radPx)
+        val ox = dp(own("x", 0)); val oy = dp(own("y", 0))
+        pill.translationX = ox; pill.translationY = oy
         pill.alpha = cur[3].coerceIn(0f, 1f)
         pill.visibility = if (cur[3] > 0.002f) View.VISIBLE else View.INVISIBLE
         val side = ((300f - cur[0]) / 70f).coerceIn(0f, 1f)
         val nx = (dp(px.toFloat().toInt()) * side).toInt()
         if (nx != rp.x && attached) { rp.x = nx; runCatching { wm.updateViewLayout(root, rp) } }
         paintAux(w, hgt, radPx)
+        val showPct = mode == Mode.CARD && cards.ringShown
+        pctDot.visibility = if (showPct) View.VISIBLE else View.GONE
+        if (showPct) {
+            pctDot.text = cards.percent
+            pctDot.translationX = w / 2f + dp(24) + ox
+            pctDot.translationY = lp.topMargin + oy + (hgt - dp(36)) / 2f
+        }
         val top = (pill.layoutParams as FrameLayout.LayoutParams).topMargin
         val blurDp = if (needsHardwareBlur()) (if (pal.isSoftFluid) S.glassBlurDp else 20) else 0
-        blur?.update(rp.x, top, w, hgt, radPx, blurDp, mode != Mode.HIDDEN && cur[3] > 0.45f, exact = exactBlur)
+        blur?.update(rp.x + ox.toInt(), top + oy.toInt(), w, hgt, radPx, blurDp, mode != Mode.HIDDEN && cur[3] > 0.45f, exact = exactBlur)
     }
 
     private fun ghostAlpha(x: Float): Float {
@@ -463,11 +503,12 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         if (!attached) return
         val hidden = mode == Mode.HIDDEN && !looping
         val needDp = if (hidden) 0f else max(cur[1], tgt[1]) + (if (looping) 28f else 12f) + (if (extra || stackAmt > 0f || stackTarget()) 34f else 0f)
-        val newH = if (hidden) dp(40).toInt() else (dp(py) + dp(needDp)).toInt()
+        val newH = if (hidden) dp(40).toInt() else (dp(py) + dp(needDp + own("y", 0))).toInt()
         val touch = mode != Mode.HIDDEN
+        val fitW = if (extra || stackAmt > 0f || bubbleAmt > 0f || stackTarget()) winW else min(winW, dp(max(cur[0], tgt[0]) + 100f + 2f * kotlin.math.abs(own("x", 0))).toInt())
         val isTouchable = (rp.flags and LP.FLAG_NOT_TOUCHABLE) == 0
-        if (rp.height != newH || isTouchable != touch || rp.width != winW) {
-            rp.height = newH; rp.width = winW
+        if (rp.height != newH || isTouchable != touch || rp.width != fitW) {
+            rp.height = newH; rp.width = fitW
             rp.flags = if (touch) (rp.flags and LP.FLAG_NOT_TOUCHABLE.inv()) or LP.FLAG_WATCH_OUTSIDE_TOUCH
             else (rp.flags or LP.FLAG_NOT_TOUCHABLE) and LP.FLAG_WATCH_OUTSIDE_TOUCH.inv()
             runCatching { wm.updateViewLayout(root, rp) }
@@ -670,8 +711,8 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         when {
             mode == Mode.CARD -> cards.dismissShown()
             mode == Mode.CLIPBOARD || mode == Mode.VOLUME -> go(Mode.HIDDEN, null)
-            hist.isNotEmpty() -> { idx = 0; setAux(false, false); bindNotif(hist[0]); go(Mode.EXPANDED, secsMs, replay = true) }
-            else -> openClipboard()
+            cards.reopen() -> {}
+            hist.isEmpty() -> openClipboard()
         }
     }
 

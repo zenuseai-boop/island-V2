@@ -30,8 +30,11 @@ class MainActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         S.init(this); ClipStore.load(this)
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        val need = ArrayList<String>()
+        if (Build.VERSION.SDK_INT >= 31) need.add(Manifest.permission.BLUETOOTH_CONNECT)
+        if (Build.VERSION.SDK_INT >= 33) need.add(Manifest.permission.POST_NOTIFICATIONS)
+        need.removeAll { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+        if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 1)
         col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(16), px(28), px(16), px(40)) }
         setContentView(ScrollView(this).apply { setBackgroundColor(0xFFF4F2EF.toInt()); addView(col) })
     }
@@ -198,6 +201,8 @@ class MainActivity : Activity() {
         sw(isl, "Other apps", "other", false)
         sw(isl, "Clipboard copies", "clip")
         sw(isl, "Volume changes", "vol")
+        sw(isl, "Battery & charging", "bat", true)
+        sw(isl, "Keep mini island while charging", "bat_keep", true)
         group(isl, "System notification")
         sw(isl, "Hide Android's own banner (keeps replyable chats active until replied)", "hidesys")
         slider(isl, "Landscape notifications", "land", 0, 2, 1, 1, listOf("Hidden", "Important only", "All"), "")
@@ -215,13 +220,18 @@ class MainActivity : Activity() {
             "• Compact Download pill: tap to expand, long-press to dismiss.")
 
         val phys = card("Island physics & geometry")
+        phys.addView(android.widget.Button(this).apply {
+            text = "Customize each island"
+            setOnClickListener { startActivity(android.content.Intent(this@MainActivity, CustomizeActivity::class.java)) }
+        })
         group(phys, "Position")
         slider(phys, "Horizontal", "x", -80, 80, 1, 0)
         slider(phys, "Top distance", "y", 0, 36, 1, 8)
         group(phys, "Shape")
         slider(phys, "Compact width", "cw", 100, 220, 2, 156)
         slider(phys, "Compact height", "ch", 24, 52, 1, 34)
-        slider(phys, "Corner radius", "cr", 4, 38, 1, 24)
+        slider(phys, "Island corner radius", "cr", 4, 38, 1, 24)
+        slider(phys, "Big card corner radius", "cr_card", 4, 60, 1, 24)
         slider(phys, "Notification width", "ew", 220, 340, 2, 298)
         slider(phys, "Clipboard width", "kw", 260, 340, 2, 300)
         group(phys, "Animation")
@@ -256,8 +266,18 @@ class MainActivity : Activity() {
         )
         btnRow(
             test,
-            pillBtn("Download", 0xFF16A34A.toInt()) { withIsland { it.cards.showDemoDownload() } },
-            pillBtn("Open Clipboard", 0xFF111111.toInt()) { withIsland { it.openClipboard() } }
+            pillBtn("Charging Anim", 0xFF16A34A.toInt()) { withIsland { it.cards.showDemoCharging() } },
+            pillBtn("Low Battery (18%)", 0xFFE11D48.toInt()) { withIsland { it.cards.showDemoLowBattery() } }
+        )
+        btnRow(
+            test,
+            pillBtn("Battery Card", 0xFFF59E0B.toInt()) { withIsland { it.cards.showDemoBatteryCard() } },
+            pillBtn("Download", 0xFF0D9488.toInt()) { withIsland { it.cards.showDemoDownload() } }
+        )
+        btnRow(
+            test,
+            pillBtn("Open Clipboard", 0xFF111111.toInt()) { withIsland { it.openClipboard() } },
+            pillBtn("Bluetooth", 0xFF3B82F6.toInt()) { withIsland { it.cards.bluetooth(1, 84) } }
         )
         btnRow(
             test,
@@ -271,7 +291,7 @@ class MainActivity : Activity() {
         )
 
         col.addView(TextView(this).apply {
-            text = "AndroidIsland 2.3.1 · Zero-Lag Soft Fluid"; textSize = 11.5f; setTextColor(0xFF9A9A9A.toInt()); gravity = Gravity.CENTER
+            text = "AndroidIsland 2.4.0 · Soft Fluid Energy"; textSize = 11.5f; setTextColor(0xFF9A9A9A.toInt()); gravity = Gravity.CENTER
             setPadding(0, px(6), 0, 0)
         })
 

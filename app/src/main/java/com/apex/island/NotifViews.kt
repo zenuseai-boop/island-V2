@@ -79,7 +79,9 @@ class NotifExpandedView(private val ctx: Context) : LinearLayout(ctx) {
     var onReply: ((Item) -> Unit)? = null
     private val replyBtn = TextView(ctx).apply {
         style(11.5f, 0xFF111114.toInt(), true, 1)
-        text = "↩ Reply"
+        text = "Reply"
+        ctx.getDrawable(R.drawable.ic_reply)!!.mutate().let { it.setBounds(0, 0, ctx.dpi(12), ctx.dpi(12)); setCompoundDrawables(it, null, null, null) }
+        compoundDrawablePadding = ctx.dpi(3)
         gravity = Gravity.CENTER
         setPadding(ctx.dpi(10), ctx.dpi(5), ctx.dpi(10), ctx.dpi(5))
         includeFontPadding = false
@@ -128,7 +130,7 @@ class NotifExpandedView(private val ctx: Context) : LinearLayout(ctx) {
             count.setTextColor(p.fgMuted)
             sender.applyShadow(ctx, p.textShadowColor)
             msg.applyShadow(ctx, p.textShadowColor)
-            replyBtn.setTextColor(p.chipText)
+            replyBtn.setTextColor(p.chipText); replyBtn.compoundDrawables[0]?.setTint(p.chipText)
             replyBtn.background = roundBg(p.chipBg, ctx.dpf(999), if (p.chipStroke != 0) ctx.dpi(1) else 0, p.chipStroke)
             badgeBorderColor = p.badgeBorder
         } else {
@@ -138,7 +140,7 @@ class NotifExpandedView(private val ctx: Context) : LinearLayout(ctx) {
             count.setTextColor(0xFF6E6E73.toInt())
             sender.applyShadow(ctx, 0)
             msg.applyShadow(ctx, 0)
-            replyBtn.setTextColor(0xFF111114.toInt())
+            replyBtn.setTextColor(0xFF111114.toInt()); replyBtn.compoundDrawables[0]?.setTint(0xFF111114.toInt())
             replyBtn.background = roundBg(0x16000000, ctx.dpf(999))
             badgeBorderColor = Color.BLACK
         }

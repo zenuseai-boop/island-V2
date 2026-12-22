@@ -11,7 +11,13 @@ import android.view.accessibility.AccessibilityNodeInfo
  */
 class PasteService : AccessibilityService() {
     override fun onServiceConnected() { inst = this; IslandService.inst?.rebuildIsland() }
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val e = event ?: return
+        if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = e.packageName?.toString() ?: return
+        if (pkg == packageName) return
+        IslandService.inst?.island?.shade(pkg.contains("systemui") && e.isFullScreen)
+    }
     override fun onInterrupt() {}
     override fun onUnbind(intent: Intent?): Boolean { if (inst === this) inst = null; IslandService.inst?.rebuildIsland(); return super.onUnbind(intent) }
 

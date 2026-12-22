@@ -85,6 +85,9 @@ class Cards(private val ctx: Context, private val island: Island) {
         repeatIco.tint = p.fgPrimary
         musicSeek.invalidate()
         musicAuraView.invalidate()
+        // Battery & Charging
+        batMini.applyTheme(p)
+        batCard.applyTheme(p)
     }
 
     // =====================================================================================
@@ -173,10 +176,18 @@ class Cards(private val ctx: Context, private val island: Island) {
             p.style = Paint.Style.FILL; p.color = pal.fgPrimary; p.textAlign = Paint.Align.CENTER
             p.textSize = df(12f); p.isFakeBoldText = true
             val cy = height / 2f - (p.ascent() + p.descent()) / 2f
-            c.drawText("↓ $dlPct%", width / 2f, cy, p)
+            c.drawText("↓", df(18f), cy, p)
         }
     }
 
+    val shownKey: String get() = when (island.shown) {
+        mini -> "music_mini"; musicCard -> "music_card"; ring -> "dl_mini"; dlCard -> "dl_card"
+        torchMini -> "torch_mini"; torchCard -> "torch_card"
+        batMini -> "bat_mini"; batCard -> "bat_card"
+        else -> if (island.shown is BtView) "bt" else ""
+    }
+    val ringShown get() = island.shown === ring
+    val percent get() = if (dlIndeterminate) "…" else "$dlPct%"
     private fun showRing() { ring.invalidate(); island.card(ring, 34, null, if (pal.isSoftFluid) 0 else BLACK, 114) }
     private fun dismissDl() {
         dlDemoTimer?.let { h.removeCallbacks(it) }; dlDemoTimer = null
@@ -192,7 +203,7 @@ class Cards(private val ctx: Context, private val island: Island) {
         dlInfo.text = info.ifEmpty { site }
         dlBig.text = if (pct < 0) "" else "$dlPct%"
         if (icon != null) dlIcon.setImageDrawable(icon) else dlIcon.setImageResource(R.drawable.ic_doc)
-        dlBar.invalidate(); ring.invalidate()
+        dlBar.invalidate(); ring.invalidate(); island.refresh()
         if (fresh && !replying) showRing()
     }
 
@@ -351,21 +362,10 @@ class Cards(private val ctx: Context, private val island: Island) {
 
     private val flashPath = Path()
     private fun drawFlashGlyph(c: Canvas, cx: Float, cy: Float, r: Float, color: Int, p: Paint) {
-        p.style = Paint.Style.FILL; p.color = color
-        flashPath.reset()
-        flashPath.moveTo(cx - r * 0.55f, cy - r * 0.45f)
-        flashPath.lineTo(cx + r * 0.55f, cy - r * 0.45f)
-        flashPath.lineTo(cx + r * 0.32f, cy - r * 0.02f)
-        flashPath.lineTo(cx + r * 0.32f, cy + r * 0.85f)
-        flashPath.lineTo(cx - r * 0.32f, cy + r * 0.85f)
-        flashPath.lineTo(cx - r * 0.32f, cy - r * 0.02f)
-        flashPath.close()
-        c.drawPath(flashPath, p)
-        p.style = Paint.Style.STROKE; p.strokeWidth = r * 0.22f; p.strokeCap = Paint.Cap.ROUND
-        c.drawLine(cx, cy - r * 0.72f, cx, cy - r * 1.02f, p)
-        c.drawLine(cx - r * 0.55f, cy - r * 0.68f, cx - r * 0.78f, cy - r * 0.92f, p)
-        c.drawLine(cx + r * 0.55f, cy - r * 0.68f, cx + r * 0.78f, cy - r * 0.92f, p)
-        p.style = Paint.Style.FILL
+        val g = ctx.getDrawable(R.drawable.ic_flash)!!.mutate()
+        g.setTint(color)
+        val h = (r * 1.25f).toInt()
+        g.setBounds(cx.toInt() - h, cy.toInt() - h, cx.toInt() + h, cy.toInt() + h); g.draw(c)
     }
 
     private inner class PowerBtn(private val onClick: () -> Unit) : View(ctx) {
@@ -530,6 +530,52 @@ class Cards(private val ctx: Context, private val island: Island) {
     // =====================================================================================
     private var replyInputRef: EditText? = null
 
+    private inner class BtView(private val kind: Int, private val battery: Int) : View(ctx) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val start = android.os.SystemClock.uptimeMillis()
+        override fun onDraw(c: Canvas) {
+            val t = (android.os.SystemClock.uptimeMillis() - start) / 1000f
+            val cy = height / 2f
+            val icon = df(12f)
+            c.save(); c.translate(df(22f), cy)
+            val pop = min(1f, t * 3f); c.scale(pop, pop)
+            p.shader = null; p.color = Color.WHITE; p.style = Paint.Style.STROKE; p.strokeWidth = df(2f); p.strokeCap = Paint.Cap.ROUND
+            when (kind) {
+                1 -> { c.drawArc(-icon * .75f, -icon * .75f, icon * .75f, icon * .75f, 180f, 180f, false, p); p.style = Paint.Style.FILL
+                    c.drawRoundRect(-icon, -df(1f), -icon * .5f, icon * .8f, df(3f), df(3f), p); c.drawRoundRect(icon * .5f, -df(1f), icon, icon * .8f, df(3f), df(3f), p) }
+                2 -> { c.drawRoundRect(-icon * .6f, -icon, icon * .6f, icon, df(4f), df(4f), p); c.drawCircle(0f, icon * .35f, icon * .3f, p); c.drawCircle(0f, -icon * .45f, df(1f), p) }
+                3 -> { c.drawRoundRect(-icon * .65f, -icon * .65f, icon * .65f, icon * .65f, df(4f), df(4f), p)
+                    c.drawLine(-icon * .3f, -icon, icon * .3f, -icon, p); c.drawLine(-icon * .3f, icon, icon * .3f, icon, p) }
+                else -> { val q = Path(); q.moveTo(-icon * .45f, -icon * .45f); q.lineTo(icon * .45f, icon * .45f); q.lineTo(0f, icon * .85f)
+                    q.lineTo(0f, -icon * .85f); q.lineTo(icon * .45f, -icon * .45f); q.lineTo(-icon * .45f, icon * .45f); c.drawPath(q, p) }
+            }
+            c.restore()
+            val path = Path()
+            val from = df(46f); val to = width - df(56f)
+            for (layer in 0..1) {
+                path.reset()
+                var x = from
+                while (x <= to) {
+                    val env = Math.sin(Math.PI * (x - from) / (to - from)).toFloat()
+                    val y = cy + env * df(6f - layer * 2f) * Math.sin(x / df(9f) - t * 7.0 + layer * 2).toFloat()
+                    if (x == from) path.moveTo(x, y) else path.lineTo(x, y)
+                    x += df(2f)
+                }
+                p.color = if (layer == 0) 0xFF4DA3FF.toInt() else 0x664DA3FF
+                p.style = Paint.Style.STROKE; c.drawPath(path, p)
+            }
+            p.style = Paint.Style.FILL; p.color = if (battery in 0..20) 0xFFFF5A5A.toInt() else GREEN
+            p.textSize = df(12f); p.textAlign = Paint.Align.RIGHT; p.isFakeBoldText = true
+            c.drawText(if (battery < 0) "--" else "$battery%", width - df(14f), cy + df(4f), p)
+            if (isShown) postInvalidateOnAnimation()
+        }
+    }
+
+    fun bluetooth(kind: Int, battery: Int) {
+        if (replying) return
+        island.card(BtView(kind, battery), 34, 4500, if (pal.isSoftFluid) 0 else BLACK, 220)
+    }
+
     fun reply(item: Item) {
         if (!item.canReply) return
         val soft = pal.isSoftFluid
@@ -576,10 +622,9 @@ class Cards(private val ctx: Context, private val island: Island) {
         }
 
         val closeBtn = Ico("close", 32) { closeReply() }.apply { tint = fg }
-        val sendBtn = TextView(ctx).apply {
-            text = "➤"; textSize = 16f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+        val sendBtn = android.widget.ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_send); setPadding(d(9), d(9), d(9), d(9))
             background = roundBg(accent, df(999f))
-            minWidth = d(38); minHeight = d(38)
             setOnClickListener { doSend() }
         }
 
@@ -604,6 +649,12 @@ class Cards(private val ctx: Context, private val island: Island) {
         replying = true
         island.card(cardView, 102, null, if (soft) 0 else 0xF2F4F8FF.toInt(), 328)
         island.focus(true)
+        inputRow.alpha = 0f; inputRow.translationY = -df(16f); inputRow.scaleX = 0.82f
+        inputRow.animate().alpha(1f).translationY(0f).scaleX(1f).setStartDelay(90).setDuration(420)
+            .setInterpolator(android.view.animation.OvershootInterpolator(1.3f)).start()
+        sendBtn.scaleX = 0f; sendBtn.scaleY = 0f
+        sendBtn.animate().scaleX(1f).scaleY(1f).setStartDelay(220).setDuration(360)
+            .setInterpolator(android.view.animation.OvershootInterpolator(2.2f)).start()
         // Show IME reliably once window focus arrives (and retry once for slower OEM WMs)
         val showIme = {
             if (replying && replyInputRef === input) {
@@ -670,6 +721,7 @@ class Cards(private val ctx: Context, private val island: Island) {
     val isScrubbing: Boolean get() = musicSeek.scrubbing || torchBar.isScrubbing
     val isMusicShown: Boolean get() = island.shown === musicCard || island.shown === mini
     val isMusicExpanded: Boolean get() = island.shown === musicCard
+    val isBatteryExpanded: Boolean get() = island.shown === batCard
 
     /** Dismisses whichever card is currently displayed (used by swipe-up & punch-hole tap). */
     fun dismissShown() {
@@ -683,9 +735,18 @@ class Cards(private val ctx: Context, private val island: Island) {
             }
             ring, dlCard -> dismissDl()
             torchCard, torchMini -> turnTorchOff()
+            batCard, batMini -> dismissBattery()
             else -> {
                 if (replying) closeReply() else island.close()
             }
+        }
+    }
+
+    fun collapseBatteryIfExpanded() {
+        if (island.shown === batCard) {
+            stopBatDemo()
+            if (batState.charging && S.bool("bat_keep", true) && !batState.isDemo) showBatteryMini(playMorph = false, persist = true)
+            else dismissBattery()
         }
     }
 
@@ -900,14 +961,110 @@ class Cards(private val ctx: Context, private val island: Island) {
         return "%02d:%02d".format(s / 60, s % 60)
     }
 
-    private val mini by lazy {
+    private var tintFor: Any? = null
+    private var tintA = 0xFF1F7A78.toInt()
+    private var tintB = 0xFF7A2430.toInt()
+    private fun tint(): Int {
+        val d = thumb.drawable ?: return -1
+        if (d !== tintFor) {
+            tintFor = d
+            val bm = android.graphics.Bitmap.createBitmap(2, 1, android.graphics.Bitmap.Config.ARGB_8888)
+            val old = d.copyBounds(); d.setBounds(0, 0, 2, 1); d.draw(Canvas(bm)); d.bounds = old
+            fun vivid(c: Int): Int {
+                val hsv = FloatArray(3); android.graphics.Color.colorToHSV(c, hsv)
+                if (hsv[1] > 0.08f) hsv[1] = max(hsv[1], 0.65f)
+                hsv[2] = max(hsv[2], 0.55f); return android.graphics.Color.HSVToColor(hsv)
+            }
+            tintA = vivid(bm.getPixel(0, 0)); tintB = vivid(bm.getPixel(1, 0))
+        }
+        return androidx_blend(tintA)
+    }
+    private fun androidx_blend(c: Int): Int {
+        fun m(v: Int) = v + (255 - v) / 2
+        return android.graphics.Color.rgb(m(c shr 16 and 255), m(c shr 8 and 255), m(c and 255))
+    }
+
+    private fun progress(): Float {
+        val st = player?.playbackState ?: return 0f
+        val len = player?.metadata?.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+        if (len <= 0L) return 0f
+        val moving = st.state == android.media.session.PlaybackState.STATE_PLAYING
+        val extra = if (moving) ((android.os.SystemClock.elapsedRealtime() - st.lastPositionUpdateTime) * st.playbackSpeed).toLong() else 0L
+        return ((st.position + extra).toFloat() / len).coerceIn(0f, 1f)
+    }
+
+    /** Green duration line running round the mini island, like the download ring. */
+    private inner class Edge : android.graphics.drawable.Drawable() {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; color = GREEN }
+        override fun draw(c: Canvas) {
+            p.strokeWidth = df(2f)
+            val m = df(2f)
+            val r = max(1f, min(df(S.cr.toFloat()), bounds.height() / 2f) - m)
+            val path = Path().apply { addRoundRect(m, m, bounds.width() - m, bounds.height() - m, r, r, Path.Direction.CW) }
+            val pm = android.graphics.PathMeasure(path, false); val part = Path()
+            pm.getSegment(0f, pm.length * progress(), part, true)
+            c.drawPath(part, p)
+        }
+        override fun setAlpha(a: Int) {}
+        override fun setColorFilter(f: android.graphics.ColorFilter?) {}
+        override fun getOpacity() = PixelFormat.TRANSLUCENT
+    }
+
+    /** Album-coloured glows drifting along the bottom of the full music card. */
+    private inner class Glow : android.graphics.drawable.Drawable() {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun draw(c: Canvas) {
+            tint()
+            val w = bounds.width().toFloat(); val h = bounds.height().toFloat()
+            val t = android.os.SystemClock.uptimeMillis() / 1600.0
+            val clip = Path().apply { val r = df(S.int("cr_card", 24).toFloat()); addRoundRect(0f, 0f, w, h, r, r, Path.Direction.CW) }
+            c.save(); c.clipPath(clip)
+            for ((i, col) in listOf(tintA, tintB).withIndex()) {
+                val x = w * (0.25f + 0.5f * i + 0.18f * Math.sin(t + i * 3.14).toFloat())
+                p.shader = android.graphics.RadialGradient(x, h * 1.05f, w * 0.55f, col and 0x00FFFFFF or (0xA0 shl 24), col and 0x00FFFFFF, android.graphics.Shader.TileMode.CLAMP)
+                c.drawRect(0f, 0f, w, h, p)
+            }
+            c.restore()
+        }
+        override fun setAlpha(a: Int) {}
+        override fun setColorFilter(f: android.graphics.ColorFilter?) {}
+        override fun getOpacity() = PixelFormat.TRANSLUCENT
+    }
+
+    /** Art corners follow the island / card corner radius. */
+    private fun follow(v: View, radiusDp: () -> Int) {
+        v.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(view: View, o: android.graphics.Outline) =
+                o.setRoundRect(0, 0, view.width, view.height, df(radiusDp().toFloat()))
+        }
+        v.clipToOutline = true
+    }
+
+    private inner class Wave : View(ctx) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+        override fun onDraw(c: Canvas) {
+            val on = demoPlaying || player?.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING
+            val t = android.os.SystemClock.uptimeMillis() / 1000.0
+            p.color = tint(); p.strokeWidth = width / 14f
+            for (i in 0..5) {
+                val v = if (on) 0.5 + 0.3 * Math.sin(t * 7 + i * 1.3) + 0.2 * Math.sin(t * 11 + i * 2.1) else 0.08
+                val half = (v * (height - p.strokeWidth) / 2).toFloat()
+                val x = width * (i + 0.5f) / 6
+                c.drawLine(x, height / 2f - half, x, height / 2f + half, p)
+            }
+            if (isShown) { postInvalidateDelayed(if (on) 16L else 250L); mini.invalidate() }
+        }
+    }
+
+    private val mini: LinearLayout by lazy {
         LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(d(6), 0, d(12), 0)
             addView(miniThumb, LinearLayout.LayoutParams(d(24), d(24)))
-            addView(miniTitle, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = d(8); marginEnd = d(6) })
-            addView(Ico("play", 16) {}.apply { isClickable = false; alpha = 0.7f }, LinearLayout.LayoutParams(d(16), d(16)))
+            addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(Wave(), LinearLayout.LayoutParams(d(24), d(18)))
             setOnClickListener { showMusic(true) }
+            foreground = Edge()
         }
     }
 
@@ -1009,7 +1166,7 @@ class Cards(private val ctx: Context, private val island: Island) {
             p.color = tint; p.style = Paint.Style.FILL; p.strokeWidth = 2.1f; p.strokeCap = Paint.Cap.ROUND; p.strokeJoin = Paint.Join.ROUND
             fun tri(x: Float, y: Float, x2: Float, y2: Float) {
                 tmpPath.reset(); tmpPath.moveTo(x, y); tmpPath.lineTo(x2, y2); tmpPath.lineTo(x, 2 * y2 - y); tmpPath.close()
-                c.drawPath(tmpPath, p)
+                p.pathEffect = android.graphics.CornerPathEffect(2.6f); c.drawPath(tmpPath, p); p.pathEffect = null
             }
             fun line(vararg v: Float) {
                 var i = 0
@@ -1019,16 +1176,16 @@ class Cards(private val ctx: Context, private val island: Island) {
                 "play" -> tri(7.5f, 4.5f, 20f, 12f)
                 "pause" -> {
                     // Tall crisp rounded pause bars matching Image 2
-                    tmpRect.set(6.2f, 2.5f, 9.6f, 21.5f); c.drawRoundRect(tmpRect, 1.5f, 1.5f, p)
-                    tmpRect.set(14.4f, 2.5f, 17.8f, 21.5f); c.drawRoundRect(tmpRect, 1.5f, 1.5f, p)
+                    tmpRect.set(6.2f, 2.5f, 9.6f, 21.5f); c.drawRoundRect(tmpRect, 1.7f, 1.7f, p)
+                    tmpRect.set(14.4f, 2.5f, 17.8f, 21.5f); c.drawRoundRect(tmpRect, 1.7f, 1.7f, p)
                 }
                 "next" -> {
                     tri(4.5f, 4.5f, 16.5f, 12f)
-                    tmpRect.set(17.2f, 4.5f, 20.0f, 19.5f); c.drawRoundRect(tmpRect, 1.2f, 1.2f, p)
+                    tmpRect.set(17.2f, 4.5f, 20.0f, 19.5f); c.drawRoundRect(tmpRect, 1.4f, 1.4f, p)
                 }
                 "prev" -> {
                     tri(19.5f, 4.5f, 7.5f, 12f)
-                    tmpRect.set(4.0f, 4.5f, 6.8f, 19.5f); c.drawRoundRect(tmpRect, 1.2f, 1.2f, p)
+                    tmpRect.set(4.0f, 4.5f, 6.8f, 19.5f); c.drawRoundRect(tmpRect, 1.4f, 1.4f, p)
                 }
                 "shuffle" -> {
                     p.style = Paint.Style.STROKE; p.strokeWidth = 2.0f
@@ -1174,20 +1331,178 @@ class Cards(private val ctx: Context, private val island: Island) {
         if (big) {
             island.card(musicCard, 166, 8000, if (pal.isSoftFluid) 0 else 0xE6141418.toInt(), 334)
         } else {
-            island.card(mini, 34, null, if (pal.isSoftFluid) 0 else BLACK, 206)
+            island.card(mini, 34, null, if (pal.isSoftFluid) 0 else BLACK, S.cw)
         }
+        follow(miniThumb) { min(12, max(3, S.cr - 5)) }
+        follow(thumb) { max(4, S.int("cr_card", 24) - 12) }
+        miniThumb.invalidateOutline(); thumb.invalidateOutline()
+        if (big) { if (musicCard.foreground == null) musicCard.foreground = Glow().also { it.alpha = 255 }; animateGlow() }
         h.removeCallbacks(tick); h.post(tick)
     }
 
-    /** Restores active background islands (Download pill, Flashlight mini pill, or Music mini pill). */
+    private val glowRun = Runnable { animateGlow() }
+    private fun animateGlow() {
+        h.removeCallbacks(glowRun)
+        if (island.shown === musicCard) { musicCard.invalidate(); h.postDelayed(glowRun, 33) }
+        else if (island.shown === mini) { mini.invalidate(); h.postDelayed(glowRun, 500) }
+    }
+
+    // =====================================================================================
+    // 5. BATTERY & CHARGING ISLAND (Compact % <-> ⚡ morph + Full "My Energy" Soft Fluid Card)
+    // =====================================================================================
+    private var batState = BatteryState()
+    private var batDismissedCharge = false
+    private var batDemoCycleRun: Runnable? = null
+    private var batDemoStep = 0
+
+    private val batMini by lazy {
+        BatteryMiniView(ctx).apply {
+            applyTheme(pal)
+            onExpand = { showBatteryCard() }
+        }
+    }
+    private val batCard by lazy {
+        BatteryCardView(ctx).apply {
+            applyTheme(pal)
+            onClose = { collapseBatteryIfExpanded() }
+            onToggleDemoTier = { cycleDemoBatteryTier() }
+        }
+    }
+
+    private fun stopBatDemo() {
+        batDemoCycleRun?.let { h.removeCallbacks(it) }
+        batDemoCycleRun = null
+    }
+
+    private fun dismissBattery() {
+        stopBatDemo()
+        if (batState.charging && !batState.isDemo) batDismissedCharge = true
+        island.close()
+        restoreActive()
+    }
+
+    private fun showBatteryMini(playMorph: Boolean, persist: Boolean) {
+        batMini.applyTheme(pal)
+        batMini.update(batState, playChargeMorph = playMorph)
+        val hideMs = if (persist) null else 5200L
+        island.card(batMini, 34, hideMs, if (pal.isSoftFluid) 0 else BLACK, S.cw.coerceAtLeast(148))
+    }
+
+    private fun showBatteryCard(animateFrom: Float? = null, autoHideMs: Long? = 8500L) {
+        batCard.applyTheme(pal)
+        batCard.update(batState, animateFrom = animateFrom)
+        island.card(batCard, 214, autoHideMs, if (pal.isSoftFluid) 0 else 0xF0121218.toInt(), 320)
+    }
+
+    /** Called by IslandService on real Android battery / power broadcasts. */
+    fun onBatteryChanged(
+        level: Int,
+        charging: Boolean,
+        plugType: String,
+        tempC: Float,
+        voltageV: Float,
+        health: String,
+        justPlugged: Boolean,
+        justUnplugged: Boolean,
+        lowAlert: Boolean
+    ) {
+        stopBatDemo()
+        val prevLevel = batState.level
+        batState = BatteryState(
+            level = level.coerceIn(0, 100),
+            charging = charging,
+            plugType = plugType,
+            tempC = tempC,
+            voltageV = voltageV,
+            health = health,
+            isDemo = false
+        )
+        if (!charging) batDismissedCharge = false
+
+        if (island.shown === batMini) batMini.update(batState, playChargeMorph = justPlugged)
+        if (island.shown === batCard) batCard.update(batState)
+
+        if (!S.bool("bat", true) || replying) return
+
+        when {
+            justPlugged -> {
+                batDismissedCharge = false
+                showBatteryMini(playMorph = true, persist = S.bool("bat_keep", true))
+            }
+            justUnplugged -> {
+                if (island.shown === batMini || island.shown === batCard) {
+                    batMini.update(batState, playChargeMorph = false)
+                    island.card(batMini, 34, 2400L, if (pal.isSoftFluid) 0 else BLACK, S.cw.coerceAtLeast(148))
+                }
+            }
+            lowAlert && !charging -> {
+                showBatteryMini(playMorph = false, persist = false)
+            }
+            charging && !batDismissedCharge && S.bool("bat_keep", true) && island.mode == Island.Mode.HIDDEN && prevLevel != level -> {
+                showBatteryMini(playMorph = false, persist = true)
+            }
+        }
+    }
+
+    /** Test button 1: Compact Island Charging Animation (% smoothly morphs into glowing ⚡). */
+    fun showDemoCharging() {
+        stopBatDemo()
+        batState = BatteryState(level = 78, charging = true, plugType = "Fast", tempC = 35.4f, voltageV = 4.24f, health = "Good", isDemo = true)
+        showBatteryMini(playMorph = true, persist = false)
+    }
+
+    /** Test button 2: Compact Low-Battery Island (18% Red Soft Fluid tint + particles). */
+    fun showDemoLowBattery() {
+        stopBatDemo()
+        batState = BatteryState(level = 18, charging = false, plugType = "Battery", tempC = 32.8f, voltageV = 3.72f, health = "Good", isDemo = true)
+        showBatteryMini(playMorph = false, persist = false)
+    }
+
+    private fun cycleDemoBatteryTier() {
+        val presets = arrayOf(
+            BatteryState(level = 60, charging = false, plugType = "Battery", tempC = 33.4f, voltageV = 3.94f, health = "Good", isDemo = true),
+            BatteryState(level = 20, charging = false, plugType = "Battery", tempC = 32.1f, voltageV = 3.71f, health = "Good", isDemo = true),
+            BatteryState(level = 80, charging = true, plugType = "Fast", tempC = 35.6f, voltageV = 4.26f, health = "Good", isDemo = true)
+        )
+        batDemoStep = (batDemoStep + 1) % presets.size
+        batState = presets[batDemoStep]
+        batCard.update(batState)
+    }
+
+    /** Test button 3: Full Battery Card demo cycling 60% Yellow -> 20% Red -> 80% Green (exact video showcase!). */
+    fun showDemoBatteryCard() {
+        stopBatDemo()
+        batDemoStep = 0
+        batState = BatteryState(level = 60, charging = false, plugType = "Battery", tempC = 33.4f, voltageV = 3.94f, health = "Good", isDemo = true)
+        showBatteryCard(animateFrom = 38f, autoHideMs = 14000L)
+        val runner = object : Runnable {
+            override fun run() {
+                if (island.shown !== batCard || !batState.isDemo) return
+                cycleDemoBatteryTier()
+                h.postDelayed(this, 2400L)
+            }
+        }
+        batDemoCycleRun = runner
+        h.postDelayed(runner, 2200L)
+    }
+
+    /** Restores active background islands (Download pill, Flashlight mini pill, Charging mini pill, or Music mini pill). */
     fun restoreActive(): Boolean {
         if (replying) return false
         if (dlKey.isNotEmpty()) { if (island.shown !== ring) showRing(); return true }
         if (torchOn) { if (island.shown !== torchMini) showTorchMini(); return true }
-        if (!playing() || dismissedTrack == title.text.toString()) return false
-        if (island.shown !== mini) showMusic(false)
-        return true
+        if (playing() && dismissedTrack != title.text.toString()) {
+            if (island.shown !== mini) showMusic(false)
+            return true
+        }
+        if (batState.charging && !batState.isDemo && !batDismissedCharge && S.bool("bat", true) && S.bool("bat_keep", true)) {
+            if (island.shown !== batMini) showBatteryMini(playMorph = false, persist = true)
+            return true
+        }
+        return false
     }
+
+    fun reopen(): Boolean { dismissedTrack = ""; batDismissedCharge = false; return restoreActive() }
 
     // Backwards-compatible alias
     fun restoreMusic(): Boolean = restoreActive()
