@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.6.0
+- Reply box redesigned with a blue tint, single input capsule and animated send button.
+- Bluetooth uses the supplied headphone SVG.
+- Softer springs, content fades, no overshoot.
+
+## 2.5.0
+- Customize screen redesigned (fixed preview, island chips, main-screen sliders).
+- Volume pill: no longer hidden by the system volume panel; faster level detection.
+- Fixed islands sliding in from the side after a size change.
+- Removed the green line on the music island; glass download percent circle.
+- Battery/Bluetooth percent arcs, smaller particles, cleaner battery card, Battery Saver and Charge Limit buttons.
+
 ## 2.4.0
 - Added **Battery & Charging Island** (`BatteryViews.kt`) modeled faithfully after the "My Energy" Soft Fluid design:
   - **Compact Battery Island** (`bat_mini`): left side shows a 3D frosted horizontal battery with glowing liquid fill; right side shows percentage (`18%` / `60%` / `80%`) and **smoothly morphs into a glowing ⚡ lightning bolt** when charging starts.

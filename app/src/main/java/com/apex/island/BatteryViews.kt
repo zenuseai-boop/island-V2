@@ -135,7 +135,7 @@ private class EnergyParticles(private val count: Int, private val maxYFrac: Floa
             y[i] = s2 * maxYFrac
             vx[i] = (s3 - 0.5f) * 0.036f
             vy[i] = -(0.026f + s3 * 0.044f)
-            radDp[i] = 1.0f + (i % 4) * 0.42f
+            radDp[i] = 0.45f + (i % 4) * 0.15f
             phase[i] = i * 1.37f
             baseAlpha[i] = 0.48f + (i % 5) * 0.11f
         }
@@ -168,13 +168,28 @@ private class EnergyParticles(private val count: Int, private val maxYFrac: Floa
 
             // Soft outer halo (pure circle, zero BlurMaskFilter!)
             p.color = Color.argb((255 * a * 0.30f).toInt(), (tr + 255) / 2, (tg + 255) / 2, (tb + 255) / 2)
-            c.drawCircle(px, py, r * 2.4f, p)
+            c.drawCircle(px, py, r * 1.7f, p)
 
             // Crisp bright white core sparkle
             p.color = Color.argb((255 * a * 0.95f).toInt(), 255, 255, 255)
             c.drawCircle(px, py, r, p)
         }
     }
+}
+
+/** Thin progress arc with the number in the middle. */
+internal fun drawPercentRing(c: Canvas, cx: Float, cy: Float, r: Float, pct: Float, label: String, color: Int, textColor: Int, p: Paint) {
+    val sw = r * 0.19f
+    p.shader = null
+    p.style = Paint.Style.STROKE; p.strokeWidth = sw; p.strokeCap = Paint.Cap.ROUND
+    p.color = (color and 0x00FFFFFF) or 0x38000000
+    c.drawCircle(cx, cy, r - sw / 2f, p)
+    p.color = color
+    c.drawArc(cx - r + sw / 2f, cy - r + sw / 2f, cx + r - sw / 2f, cy + r - sw / 2f, -90f, pct.coerceIn(0f, 100f) * 3.6f, false, p)
+    p.style = Paint.Style.FILL; p.color = textColor; p.textAlign = Paint.Align.CENTER
+    p.textSize = r * 0.82f; p.isFakeBoldText = true
+    c.drawText(label, cx, cy - (p.ascent() + p.descent()) / 2f, p)
+    p.isFakeBoldText = false
 }
 
 /** Shared vector lightning bolt helper (pre-allocated Path, zero GC). */
@@ -421,58 +436,11 @@ class BatteryMiniView(private val ctx: Context) : View(ctx) {
         p.color = if (animLevel >= 98f) tier.accent else (if (darkMode) 0x99FFFFFF.toInt() else 0xB8FFFFFF.toInt())
         c.drawRoundRect(nubRect, dp(1.2f), dp(1.2f), p)
 
-        // 4. Right: Percentage <-> Glowing Lightning Bolt smooth cross-morph
-        val rightCx = w - dp(21f)
-        val rightCy = h * 0.5f
-
-        val pctAlpha = (1f - boltMorph * 1.35f).coerceIn(0f, 1f)
-        if (pctAlpha > 0.02f) {
-            val pctScale = 1f - 0.35f * boltMorph
-            val pctDy = -dp(5f) * boltMorph
-            c.save()
-            c.translate(rightCx, rightCy + pctDy)
-            c.scale(pctScale, pctScale)
-            textP.textSize = dp(12.2f)
-            val baseTxtCol = if (darkMode) {
-                BatteryPalette.lerpColor(Color.WHITE, tier.fillStart, 0.55f)
-            } else {
-                tier.textOnEmptyLight
-            }
-            textP.color = Color.argb((255 * pctAlpha).toInt(), Color.red(baseTxtCol), Color.green(baseTxtCol), Color.blue(baseTxtCol))
-            val ty = -(textP.ascent() + textP.descent()) * 0.5f
-            c.drawText("${animLevel.roundToInt()}%", 0f, ty, textP)
-            c.restore()
-        }
-
-        val boltAlpha = ((boltMorph - 0.12f) / 0.88f).coerceIn(0f, 1f)
-        if (boltAlpha > 0.02f) {
-            val pulse = if (state.charging && boltMorph > 0.95f) 1f + 0.08f * sin((elapsedSec * 4.5f).toDouble()).toFloat() else 1f
-            val popScale = (0.45f + 0.55f * boltAlpha + 0.16f * sin((boltAlpha * PI).toDouble()).toFloat()) * pulse
-            val rotDeg = -16f * (1f - boltAlpha)
-
-            glowMatrix.reset()
-            glowMatrix.setScale(dp(13f) * pulse, dp(13f) * pulse)
-            glowMatrix.postTranslate(rightCx, rightCy)
-            unitGlow.setLocalMatrix(glowMatrix)
-            p.style = Paint.Style.FILL
-            p.shader = unitGlow
-            p.colorFilter = cachedGlowFilter
-            p.alpha = (165 * boltAlpha).toInt()
-            c.drawCircle(rightCx, rightCy, dp(13f) * pulse, p)
-            p.shader = null; p.colorFilter = null; p.alpha = 255
-
-            c.save()
-            c.translate(rightCx, rightCy)
-            c.rotate(rotDeg)
-            c.scale(popScale, popScale)
-            val boltCol = if (darkMode) tier.fillStart else tier.accent
-            drawBolt(
-                c, boltPath, 0f, 0f, dp(15.5f),
-                Color.argb((255 * boltAlpha).toInt(), Color.red(boltCol), Color.green(boltCol), Color.blue(boltCol)),
-                p
-            )
-            c.restore()
-        }
+        // 4. Right: percent arc; a small bolt sits on the battery while charging
+        val rr = (h * 0.5f - dp(4f)).coerceAtLeast(dp(8f))
+        val textCol = if (darkMode) Color.WHITE else tier.textOnEmptyLight
+        drawPercentRing(c, w - rr - dp(6f), h * 0.5f, rr, animLevel, "${animLevel.roundToInt()}", tier.fillStart, textCol, p)
+        if (boltMorph > 0.02f) drawBolt(c, boltPath, batL + batW * 0.5f, h * 0.5f, dp(12f) * boltMorph, Color.WHITE, p)
 
         if (animRunning && isAttachedToWindow && visibility == VISIBLE) {
             postInvalidateOnAnimation()
@@ -498,8 +466,6 @@ class BatteryCardView(private val ctx: Context) : View(ctx) {
 
     private var pal = GlassTheme.resolve(ctx, false)
     private var state = BatteryState()
-    private var tabIdx = 0
-    private var tabSlide = 0f
 
     private var animLevel = 80f
     private var targetLevel = 80f
@@ -672,9 +638,6 @@ class BatteryCardView(private val ctx: Context) : View(ctx) {
         animLevel += (targetLevel - animLevel) * min(1f, dt * 7.2f)
         if (abs(targetLevel - animLevel) < 0.08f) animLevel = targetLevel
         if (tierProgress < 1f) tierProgress = min(1f, tierProgress + dt * 2.1f)
-        val tabTarget = tabIdx.toFloat()
-        tabSlide += (tabTarget - tabSlide) * min(1f, dt * 13f)
-        if (abs(tabTarget - tabSlide) < 0.003f) tabSlide = tabTarget
 
         val tier = currentTier()
         val darkMode = !pal.isSoftFluid || pal.isDark
@@ -682,7 +645,9 @@ class BatteryCardView(private val ctx: Context) : View(ctx) {
 
         // 1. Soft Fluid Top-Down Colored Tint Wash
         p.style = Paint.Style.FILL
-        p.shader = cachedTopTintShader
+        val rgb = tier.accent and 0x00FFFFFF
+        p.shader = LinearGradient(0f, 0f, 0f, h * 0.86f,
+            intArrayOf(rgb or (0xF0 shl 24), rgb or (0x80 shl 24), rgb), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, w, h, p)
 
         // Top-right soft luminous corner bloom
@@ -731,58 +696,45 @@ class BatteryCardView(private val ctx: Context) : View(ctx) {
         val batT = dp(40f); val batR = dp(19f)
         batRect.set(batL, batT, batL + batW, batT + batH)
 
-        // 4a. Ambient colored glow behind battery fill
+        // 4a. Soft halo around the capsule
         val fillFrac = (animLevel / 100f).coerceIn(0.05f, 1f)
         glowMatrix.reset()
-        glowMatrix.setScale(batW * 0.62f, batH * 0.78f)
-        glowMatrix.postTranslate(batL + batW * fillFrac * 0.52f, batRect.centerY())
+        glowMatrix.setScale(batW * 0.78f, batH * 1.05f)
+        glowMatrix.postTranslate(batRect.centerX(), batRect.centerY())
         unitGlow.setLocalMatrix(glowMatrix)
-        p.style = Paint.Style.FILL
-        p.shader = unitGlow
-        p.colorFilter = cachedGlowFilter
-        p.alpha = if (darkMode) 140 else 125
-        c.drawOval(batL - dp(22f), batT - dp(16f), batL + batW + dp(18f), batT + batH + dp(18f), p)
-        p.shader = null; p.colorFilter = null; p.alpha = 255
+        p.style = Paint.Style.FILL; p.shader = unitGlow; p.alpha = 90
+        c.drawOval(batL - dp(26f), batT - dp(22f), batRect.right + dp(26f), batRect.bottom + dp(22f), p)
+        p.shader = null; p.alpha = 255
 
-        // 4b. Frosted translucent battery chamber
-        p.style = Paint.Style.FILL
-        p.shader = cachedBatBgShader
+        // 4b. Thick frosted shell
+        p.color = if (darkMode) 0x40FFFFFF else 0x99FFFFFF.toInt()
         c.drawRoundRect(batRect, batR, batR, p)
-        p.shader = null
 
-        // 4c. Animated liquid fill bar
-        val inset = dp(4.5f)
+        // 4c. Fill: one rounded shape, highlights clipped to it so no square edge can show
+        val inset = dp(7f)
         innerBatRect.set(batRect.left + inset, batRect.top + inset, batRect.right - inset, batRect.bottom - inset)
-        val innerR = max(dp(10f), batR - inset)
-        val fillRight = innerBatRect.left + max(dp(16f), innerBatRect.width() * fillFrac)
-
-        c.save()
-        clipPath.reset(); clipPath.addRoundRect(innerBatRect, innerR, innerR, Path.Direction.CW); c.clipPath(clipPath)
-        p.shader = cachedFillShader
-        val fillBarR = min(innerR, dp(14f))
-        c.drawRoundRect(innerBatRect.left, innerBatRect.top, fillRight, innerBatRect.bottom, fillBarR, fillBarR, p)
-
+        val innerR = max(dp(8f), batR - inset)
+        val fillRight = innerBatRect.left + max(innerR * 2f, innerBatRect.width() * fillFrac)
+        clipPath.reset()
+        clipPath.addRoundRect(innerBatRect.left, innerBatRect.top, fillRight, innerBatRect.bottom, innerR, innerR, Path.Direction.CW)
+        c.save(); c.clipPath(clipPath)
+        p.color = tier.fillStart
+        c.drawRect(innerBatRect.left, innerBatRect.top, fillRight, innerBatRect.bottom, p)
         p.shader = cachedFillSpecShader
-        c.drawRect(innerBatRect.left, innerBatRect.top, fillRight, innerBatRect.top + innerBatRect.height() * 0.42f, p)
-
+        c.drawRect(innerBatRect.left, innerBatRect.top, fillRight, innerBatRect.centerY(), p)
         if (state.charging) {
-            val wavePos = ((elapsedSec * 0.85f) % 1.45f) - 0.22f
-            val wx = innerBatRect.left + wavePos * (fillRight - innerBatRect.left)
-            shimmerMatrix.reset()
-            shimmerMatrix.setScale(dp(34f), 1f)
-            shimmerMatrix.postTranslate(wx, 0f)
+            val wx = innerBatRect.left + (((elapsedSec * 0.85f) % 1.45f) - 0.22f) * (fillRight - innerBatRect.left)
+            shimmerMatrix.reset(); shimmerMatrix.setScale(dp(34f), 1f); shimmerMatrix.postTranslate(wx, 0f)
             unitShimmer.setLocalMatrix(shimmerMatrix)
             p.shader = unitShimmer
             c.drawRect(innerBatRect.left, innerBatRect.top, fillRight, innerBatRect.bottom, p)
         }
         p.shader = null
         c.restore()
-
-        // 4d. Crisp 3D glass rim on battery body
-        p.style = Paint.Style.STROKE; p.strokeWidth = dp(1.4f)
-        p.shader = cachedBatRimShader
+        p.style = Paint.Style.STROKE; p.strokeWidth = dp(1.6f); p.color = 0x66FFFFFF
+        c.drawPath(clipPath, p)
+        p.color = if (darkMode) 0x80FFFFFF.toInt() else 0xE6FFFFFF.toInt()
         c.drawRoundRect(batRect, batR, batR, p)
-        p.shader = null
 
         // 4e. Right rounded battery terminal nub
         val nubH = batH * 0.40f
@@ -833,63 +785,61 @@ class BatteryCardView(private val ctx: Context) : View(ctx) {
 
         infoP.textSize = dp(11.8f)
         infoP.textAlign = Paint.Align.LEFT
-        val leftText = if (tabIdx == 0) {
-            when {
+        val leftText = when {
                 state.charging -> "Charging · ${state.plugType}"
                 state.level <= 20 -> "Low battery · Plug in"
                 else -> "${animLevel.roundToInt()} / 100 left"
-            }
-        } else {
-            String.format("%.1f°C · %.2fV", state.tempC, state.voltageV)
         }
         infoP.color = pal.fgSecondary
         c.drawText(leftText, dp(28f), infoY, infoP)
 
-        val rightText = if (tabIdx == 0) {
-            "${(100 - animLevel.roundToInt()).coerceIn(0, 100)}% used"
-        } else {
-            "Health: ${state.health}"
-        }
+        val rightText = "${(100 - animLevel.roundToInt()).coerceIn(0, 100)}% used"
         infoP.textAlign = Paint.Align.RIGHT
         infoP.color = pal.fgMuted
         c.drawText(rightText, w - dp(16f), infoY, infoP)
 
-        // 6. Bottom 2-Pill Glass Segmented Switcher
+        // 6. Two action pills: Battery Saver and Charge Limit
         val barH = dp(36f)
         val barT = h - dp(12f) - barH
         tabBarRect.set(dp(14f), barT, w - dp(14f), barT + barH)
-        val barR = dp(14f)
-        p.style = Paint.Style.FILL
-        p.color = if (darkMode) 0x1EFFFFFF else 0x52FFFFFF
-        c.drawRoundRect(tabBarRect, barR, barR, p)
-        p.style = Paint.Style.STROKE; p.strokeWidth = dp(1f)
-        p.color = if (darkMode) 0x26FFFFFF else 0x80FFFFFF.toInt()
-        c.drawRoundRect(tabBarRect, barR, barR, p)
-
-        val tPad = dp(3f)
-        val halfW = (tabBarRect.width() - tPad * 2f) * 0.5f
-        val pillL = tabBarRect.left + tPad + tabSlide * halfW
-        tabPillRect.set(pillL, tabBarRect.top + tPad, pillL + halfW, tabBarRect.bottom - tPad)
-        val pillR = dp(11f)
-        p.style = Paint.Style.FILL
-        p.color = if (darkMode) 0x38FFFFFF else 0xE6FFFFFF.toInt()
-        c.drawRoundRect(tabPillRect, pillR, pillR, p)
-        p.style = Paint.Style.STROKE; p.strokeWidth = dp(0.9f)
-        p.color = if (darkMode) 0x55FFFFFF else 0xFFFFFFFF.toInt()
-        c.drawRoundRect(tabPillRect, pillR, pillR, p)
-
-        tabP.textSize = dp(12.2f)
-        val tabTy = tabBarRect.centerY() - (tabP.ascent() + tabP.descent()) * 0.5f
-        val leftCx = tabBarRect.left + tPad + halfW * 0.5f
-        val rightCx = tabBarRect.left + tPad + halfW * 1.5f
-
-        tabP.color = if (tabIdx == 0) pal.fgPrimary else pal.fgMuted
-        c.drawText("Energy", leftCx, tabTy, tabP)
-        tabP.color = if (tabIdx == 1) pal.fgPrimary else pal.fgMuted
-        c.drawText(if (state.isDemo) "Switch Color" else "Details", rightCx, tabTy, tabP)
+        val saver = saverOn()
+        val limit = S.int("chg_limit", 0)
+        val half = (tabBarRect.width() - dp(8f)) / 2f
+        tabP.textSize = dp(12f)
+        for (i in 0..1) {
+            val l = tabBarRect.left + i * (half + dp(8f))
+            tabPillRect.set(l, barT, l + half, barT + barH)
+            val on = if (i == 0) saver else limit > 0
+            p.style = Paint.Style.FILL
+            p.color = if (on) tier.accent else if (darkMode) 0x2EFFFFFF else 0xCCFFFFFF.toInt()
+            c.drawRoundRect(tabPillRect, dp(14f), dp(14f), p)
+            p.style = Paint.Style.STROKE; p.strokeWidth = dp(1f); p.color = 0x55FFFFFF
+            c.drawRoundRect(tabPillRect, dp(14f), dp(14f), p)
+            tabP.color = if (on) Color.WHITE else pal.fgPrimary
+            val label = if (i == 0) (if (saver) "Saver · On" else "Battery Saver")
+                else (if (limit > 0) "Limit · $limit%" else "Charge Limit")
+            c.drawText(label, tabPillRect.centerX(), tabPillRect.centerY() - (tabP.ascent() + tabP.descent()) * 0.5f, tabP)
+        }
 
         if (animRunning && isAttachedToWindow && visibility == VISIBLE) {
             postInvalidateOnAnimation()
+        }
+    }
+
+    private fun saverOn() = ctx.getSystemService(android.os.PowerManager::class.java).isPowerSaveMode
+
+    /** Direct switch needs the adb-granted WRITE_SECURE_SETTINGS; otherwise open the system page. */
+    private fun toggleSaver() {
+        val done = runCatching {
+            android.provider.Settings.Global.putInt(ctx.contentResolver, "low_power", if (saverOn()) 0 else 1)
+        }.getOrDefault(false)
+        if (done) postDelayed({ invalidate() }, 300)
+        else {
+            runCatching {
+                ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            onClose?.invoke()
         }
     }
 
@@ -905,13 +855,12 @@ class BatteryCardView(private val ctx: Context) : View(ctx) {
             if (y >= tabBarRect.top - dp(6f) && y <= tabBarRect.bottom + dp(6f) &&
                 x >= tabBarRect.left && x <= tabBarRect.right
             ) {
-                val tappedRight = x >= tabBarRect.centerX()
-                if (tappedRight && state.isDemo) {
-                    onToggleDemoTier?.invoke()
-                } else {
-                    tabIdx = if (tappedRight) 1 else 0
-                    invalidate()
-                }
+                if (x >= tabBarRect.centerX()) {
+                    val next = when (S.int("chg_limit", 0)) { 0 -> 80; 80 -> 85; 85 -> 90; 90 -> 100; else -> 0 }
+                    S.put("chg_limit", next)
+                } else toggleSaver()
+                performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                invalidate()
                 return true
             }
             if (state.isDemo && batRect.contains(x, y)) {

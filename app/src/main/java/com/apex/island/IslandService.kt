@@ -73,6 +73,8 @@ class IslandService : Service() {
         ContextCompat.registerReceiver(this, btR, IntentFilter(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED), ContextCompat.RECEIVER_EXPORTED)
         cm = getSystemService(ClipboardManager::class.java).also { it.addPrimaryClipChangedListener(clipL) }
         ContextCompat.registerReceiver(this, volR, IntentFilter(VOLUME_ACTION), ContextCompat.RECEIVER_EXPORTED)
+        for (s in streams) lastVol[s] = am.getStreamVolume(s)
+        contentResolver.registerContentObserver(android.provider.Settings.System.CONTENT_URI, true, volObserver)
         val batFilter = IntentFilter().apply {
             addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(Intent.ACTION_POWER_CONNECTED)
@@ -183,9 +185,44 @@ class IslandService : Service() {
         if (receiverOn) runCatching { unregisterReceiver(batR) }
         cm?.removePrimaryClipChangedListener(clipL)
         if (receiverOn) runCatching { unregisterReceiver(volR) }
+        runCatching { contentResolver.unregisterContentObserver(volObserver) }
+        volHandler.removeCallbacksAndMessages(null)
         island?.detach(); island = null
         if (inst === this) inst = null
         super.onDestroy()
+    }
+
+    private val volHandler = Handler(Looper.getMainLooper())
+    private val streams = intArrayOf(0, 2, 3, 4, 5)
+    private val lastVol = HashMap<Int, Int>()
+
+    private fun pushVolume(type: Int) {
+        if (!S.bool("vol") || SystemClock.uptimeMillis() < ignoreVolUntil) return
+        volStream = type
+        val v = am.getStreamVolume(type)
+        lastVol[type] = v
+        island?.showVolume(v * 100 / am.getStreamMaxVolume(type).coerceAtLeast(1))
+    }
+
+    /** Fires as soon as the volume is written, usually ahead of the broadcast. */
+    private val volObserver = object : android.database.ContentObserver(volHandler) {
+        override fun onChange(selfChange: Boolean) {
+            for (s in streams) {
+                val v = am.getStreamVolume(s)
+                val old = lastVol.put(s, v)
+                if (old != null && old != v) pushVolume(s)
+            }
+        }
+    }
+
+    /** Hardware key seen by the accessibility service: read the new level right after the system applies it. */
+    fun onVolumeKey() {
+        val read = Runnable {
+            val stream = if (am.mode == AudioManager.MODE_IN_COMMUNICATION || am.mode == AudioManager.MODE_IN_CALL) 0 else 3
+            pushVolume(stream)
+        }
+        volHandler.postDelayed(read, 16)
+        volHandler.postDelayed(read, 90)
     }
 
     private fun scrubVolume(pct: Int) {

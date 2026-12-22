@@ -45,7 +45,8 @@ class VolumeBar(ctx: Context) : View(ctx) {
         pct = p.coerceIn(0, 100)
         anim?.cancel()
         anim = ValueAnimator.ofFloat(shown, pct.toFloat()).apply {
-            duration = 110
+            duration = 180
+            interpolator = android.view.animation.DecelerateInterpolator(1.5f)
             addUpdateListener { shown = it.animatedValue as Float; invalidate() }
             start()
         }

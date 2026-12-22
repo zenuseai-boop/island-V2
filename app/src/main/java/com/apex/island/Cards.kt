@@ -541,8 +541,8 @@ class Cards(private val ctx: Context, private val island: Island) {
             val pop = min(1f, t * 3f); c.scale(pop, pop)
             p.shader = null; p.color = Color.WHITE; p.style = Paint.Style.STROKE; p.strokeWidth = df(2f); p.strokeCap = Paint.Cap.ROUND
             when (kind) {
-                1 -> { c.drawArc(-icon * .75f, -icon * .75f, icon * .75f, icon * .75f, 180f, 180f, false, p); p.style = Paint.Style.FILL
-                    c.drawRoundRect(-icon, -df(1f), -icon * .5f, icon * .8f, df(3f), df(3f), p); c.drawRoundRect(icon * .5f, -df(1f), icon, icon * .8f, df(3f), df(3f), p) }
+                1 -> ctx.getDrawable(R.drawable.ic_headphone)!!.run {
+                    val r = icon.toInt(); setBounds(-r, -r, r, r); draw(c) }
                 2 -> { c.drawRoundRect(-icon * .6f, -icon, icon * .6f, icon, df(4f), df(4f), p); c.drawCircle(0f, icon * .35f, icon * .3f, p); c.drawCircle(0f, -icon * .45f, df(1f), p) }
                 3 -> { c.drawRoundRect(-icon * .65f, -icon * .65f, icon * .65f, icon * .65f, df(4f), df(4f), p)
                     c.drawLine(-icon * .3f, -icon, icon * .3f, -icon, p); c.drawLine(-icon * .3f, icon, icon * .3f, icon, p) }
@@ -550,24 +550,11 @@ class Cards(private val ctx: Context, private val island: Island) {
                     q.lineTo(0f, -icon * .85f); q.lineTo(icon * .45f, -icon * .45f); q.lineTo(-icon * .45f, icon * .45f); c.drawPath(q, p) }
             }
             c.restore()
-            val path = Path()
-            val from = df(46f); val to = width - df(56f)
-            for (layer in 0..1) {
-                path.reset()
-                var x = from
-                while (x <= to) {
-                    val env = Math.sin(Math.PI * (x - from) / (to - from)).toFloat()
-                    val y = cy + env * df(6f - layer * 2f) * Math.sin(x / df(9f) - t * 7.0 + layer * 2).toFloat()
-                    if (x == from) path.moveTo(x, y) else path.lineTo(x, y)
-                    x += df(2f)
-                }
-                p.color = if (layer == 0) 0xFF4DA3FF.toInt() else 0x664DA3FF
-                p.style = Paint.Style.STROKE; c.drawPath(path, p)
-            }
-            p.style = Paint.Style.FILL; p.color = if (battery in 0..20) 0xFFFF5A5A.toInt() else GREEN
-            p.textSize = df(12f); p.textAlign = Paint.Align.RIGHT; p.isFakeBoldText = true
-            c.drawText(if (battery < 0) "--" else "$battery%", width - df(14f), cy + df(4f), p)
-            if (isShown) postInvalidateOnAnimation()
+            val rr = (height / 2f - df(4f)).coerceAtLeast(df(8f))
+            val col = if (battery in 0..20) 0xFFFF5A5A.toInt() else GREEN
+            drawPercentRing(c, width - rr - df(6f), cy, rr, if (battery < 0) 0f else battery * min(1f, t * 2f),
+                if (battery < 0) "--" else "$battery", col, Color.WHITE, p)
+            if (t < 0.6f) postInvalidateOnAnimation()
         }
     }
 
@@ -582,7 +569,7 @@ class Cards(private val ctx: Context, private val island: Island) {
         val fg = if (soft) pal.fgPrimary else Color.BLACK
         val inputBg = if (soft) pal.replyInputBg else 0x16000000
         val hintCol = if (soft) pal.replyHint else 0xFF77777F.toInt()
-        val accent = if (soft && pal.isDark) 0xFF9E7BFF.toInt() else 0xFF6D4CFF.toInt()
+        val accent = 0xFF3D9BFF.toInt()
 
         lateinit var doSend: () -> Unit
 
@@ -595,8 +582,8 @@ class Cards(private val ctx: Context, private val island: Island) {
             isFocusable = true
             isFocusableInTouchMode = true
             imeOptions = EditorInfo.IME_ACTION_SEND
-            background = roundBg(inputBg, df(20f), if (soft && pal.chipStroke != 0) d(1) else 0, pal.chipStroke)
-            setPadding(d(14), d(9), d(14), d(9))
+            background = null
+            setPadding(d(16), 0, d(10), 0)
             setOnEditorActionListener { _, actionId, event ->
                 if (actionId == EditorInfo.IME_ACTION_SEND ||
                     (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
@@ -607,54 +594,64 @@ class Cards(private val ctx: Context, private val island: Island) {
         }
         replyInputRef = input
 
+        val sendBtn = SendBtn(accent) { doSend() }
+        var sent = false
         doSend = {
             val s = input.text.toString().trim()
-            if (s.isNotEmpty()) {
-                val ok = sendReplyPayload(item, s)
-                if (ok) {
+            if (s.isNotEmpty() && !sent) {
+                if (sendReplyPayload(item, s)) {
+                    sent = true
                     if (S.bool("hidesys", true)) NotifListener.cancelKey(item.sbnKey)
-                    Toast.makeText(ctx, "✓ Sent", Toast.LENGTH_SHORT).show()
-                    closeReply()
+                    sendBtn.playSent()
+                    input.animate().alpha(0f).translationX(df(24f)).setDuration(280)
+                        .setInterpolator(android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f))
+                        .withEndAction { input.setText(""); input.hint = "Sent"; input.translationX = -df(12f)
+                            input.animate().alpha(1f).translationX(0f).setDuration(280).start() }.start()
+                    h.postDelayed({ if (replyInputRef === input) closeReply() }, 1100)
                 } else {
                     Toast.makeText(ctx, "Couldn't send reply — open the app to reply", Toast.LENGTH_SHORT).show()
                 }
             }
         }
+        input.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) { sendBtn.setReady(!s.isNullOrBlank()) }
+            override fun afterTextChanged(e: android.text.Editable?) {}
+        })
 
-        val closeBtn = Ico("close", 32) { closeReply() }.apply { tint = fg }
-        val sendBtn = android.widget.ImageView(ctx).apply {
-            setImageResource(R.drawable.ic_send); setPadding(d(9), d(9), d(9), d(9))
-            background = roundBg(accent, df(999f))
-            setOnClickListener { doSend() }
-        }
+        val closeBtn = Ico("close", 30) { closeReply() }.apply { tint = fg }
 
         val headerRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             addView(text(item.sender.ifBlank { item.app }, 13.5f, bold = true).apply { setTextColor(fg) },
                 LinearLayout.LayoutParams(0, -2, 1f))
-            addView(closeBtn, LinearLayout.LayoutParams(d(32), d(32)))
+            addView(closeBtn, LinearLayout.LayoutParams(d(30), d(30)))
         }
         val inputRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            addView(input, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(sendBtn, LinearLayout.LayoutParams(d(38), d(38)).apply { marginStart = d(8) })
+            background = roundBg(inputBg, df(23f), d(1), 0x553D9BFF)
+            setPadding(0, d(4), d(4), d(4))
+            addView(input, LinearLayout.LayoutParams(0, d(38), 1f))
+            addView(sendBtn, LinearLayout.LayoutParams(d(38), d(38)))
         }
         val cardView = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(d(14), d(8), d(12), d(12))
-            addView(headerRow, LinearLayout.LayoutParams(-1, -2))
+            setPadding(d(12), d(8), d(12), d(10))
+            // same kind of soft colour wash as the battery island, in blue
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(0x403D9BFF, 0x1A6FC3FF, 0x2E3D9BFF)
+            ).apply { cornerRadius = df(S.int("cr_card", 24).toFloat()) }
+            addView(headerRow.apply { setPadding(d(4), 0, 0, 0) }, LinearLayout.LayoutParams(-1, -2))
             addView(inputRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = d(6) })
         }
 
         replying = true
-        island.card(cardView, 102, null, if (soft) 0 else 0xF2F4F8FF.toInt(), 328)
+        island.card(cardView, 104, null, if (soft) 0 else 0xF2F4F8FF.toInt(), 328)
         island.focus(true)
-        inputRow.alpha = 0f; inputRow.translationY = -df(16f); inputRow.scaleX = 0.82f
-        inputRow.animate().alpha(1f).translationY(0f).scaleX(1f).setStartDelay(90).setDuration(420)
-            .setInterpolator(android.view.animation.OvershootInterpolator(1.3f)).start()
-        sendBtn.scaleX = 0f; sendBtn.scaleY = 0f
-        sendBtn.animate().scaleX(1f).scaleY(1f).setStartDelay(220).setDuration(360)
-            .setInterpolator(android.view.animation.OvershootInterpolator(2.2f)).start()
+        inputRow.alpha = 0f; inputRow.translationY = df(10f)
+        inputRow.animate().alpha(1f).translationY(0f).setStartDelay(80).setDuration(420)
+            .setInterpolator(android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)).start()
         // Show IME reliably once window focus arrives (and retry once for slower OEM WMs)
         val showIme = {
             if (replying && replyInputRef === input) {
@@ -665,6 +662,65 @@ class Cards(private val ctx: Context, private val island: Island) {
         }
         h.postDelayed(showIme, 120)
         h.postDelayed(showIme, 320)
+    }
+
+    /** Round send button: dim until there is text; the plane flies off and a check draws itself. */
+    private inner class SendBtn(private val color: Int, private val onClick: () -> Unit) : View(ctx) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val plane = ctx.getDrawable(R.drawable.ic_send)!!.mutate()
+        private var ready = 0f
+        private var sent = 0f
+        private var anim: android.animation.ValueAnimator? = null
+        private val ease = android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)
+
+        init {
+            contentDescription = "Send"
+            setOnClickListener { onClick() }
+        }
+
+        private fun run(from: Float, to: Float, ms: Long, set: (Float) -> Unit) =
+            android.animation.ValueAnimator.ofFloat(from, to).apply {
+                duration = ms; interpolator = ease
+                addUpdateListener { set(it.animatedValue as Float); invalidate() }
+                start()
+            }
+
+        fun setReady(on: Boolean) {
+            if (sent > 0f) return
+            anim?.cancel()
+            anim = run(ready, if (on) 1f else 0f, 260) { ready = it }
+        }
+
+        fun playSent() {
+            anim?.cancel(); ready = 1f
+            anim = run(0f, 1f, 620) { sent = it }
+        }
+
+        override fun onDraw(c: Canvas) {
+            val cx = width / 2f; val cy = height / 2f
+            val r = width / 2f * (0.88f + 0.12f * ready)
+            p.style = Paint.Style.FILL
+            p.color = (color and 0x00FFFFFF) or ((110 + 145 * ready).toInt() shl 24)
+            c.drawCircle(cx, cy, r, p)
+
+            val fly = (sent / 0.45f).coerceIn(0f, 1f)
+            if (fly < 1f) {
+                val s = df(9f)
+                c.save(); c.translate(cx + fly * df(22f), cy - fly * df(22f))
+                plane.setBounds(-s.toInt(), -s.toInt(), s.toInt(), s.toInt())
+                plane.alpha = (255 * (1f - fly)).toInt()
+                plane.draw(c); c.restore()
+            }
+            val t = ((sent - 0.35f) / 0.65f).coerceIn(0f, 1f)
+            if (t > 0f) {
+                val full = Path().apply { moveTo(cx - df(7f), cy); lineTo(cx - df(2f), cy + df(5f)); lineTo(cx + df(8f), cy - df(5f)) }
+                val pm = PathMeasure(full, false); val part = Path()
+                pm.getSegment(0f, pm.length * t, part, true)
+                p.style = Paint.Style.STROKE; p.strokeWidth = df(2.4f); p.strokeCap = Paint.Cap.ROUND
+                p.strokeJoin = Paint.Join.ROUND; p.color = Color.WHITE
+                c.drawPath(part, p)
+            }
+        }
     }
 
     private fun sendReplyPayload(item: Item, text: String): Boolean {
@@ -993,23 +1049,6 @@ class Cards(private val ctx: Context, private val island: Island) {
         return ((st.position + extra).toFloat() / len).coerceIn(0f, 1f)
     }
 
-    /** Green duration line running round the mini island, like the download ring. */
-    private inner class Edge : android.graphics.drawable.Drawable() {
-        private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; color = GREEN }
-        override fun draw(c: Canvas) {
-            p.strokeWidth = df(2f)
-            val m = df(2f)
-            val r = max(1f, min(df(S.cr.toFloat()), bounds.height() / 2f) - m)
-            val path = Path().apply { addRoundRect(m, m, bounds.width() - m, bounds.height() - m, r, r, Path.Direction.CW) }
-            val pm = android.graphics.PathMeasure(path, false); val part = Path()
-            pm.getSegment(0f, pm.length * progress(), part, true)
-            c.drawPath(part, p)
-        }
-        override fun setAlpha(a: Int) {}
-        override fun setColorFilter(f: android.graphics.ColorFilter?) {}
-        override fun getOpacity() = PixelFormat.TRANSLUCENT
-    }
-
     /** Album-coloured glows drifting along the bottom of the full music card. */
     private inner class Glow : android.graphics.drawable.Drawable() {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -1064,7 +1103,6 @@ class Cards(private val ctx: Context, private val island: Island) {
             addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
             addView(Wave(), LinearLayout.LayoutParams(d(24), d(18)))
             setOnClickListener { showMusic(true) }
-            foreground = Edge()
         }
     }
 
@@ -1154,7 +1192,7 @@ class Cards(private val ctx: Context, private val island: Island) {
             setOnClickListener {
                 animate().cancel()
                 scaleX = 0.84f; scaleY = 0.84f
-                animate().scaleX(1f).scaleY(1f).setDuration(150).start()
+                animate().scaleX(1f).scaleY(1f).setDuration(280).setInterpolator(android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)).start()
                 onClick(this)
             }
         }
@@ -1355,6 +1393,7 @@ class Cards(private val ctx: Context, private val island: Island) {
     private var batDemoCycleRun: Runnable? = null
     private var batDemoStep = 0
 
+    private var limitAlerted = false
     private val batMini by lazy {
         BatteryMiniView(ctx).apply {
             applyTheme(pal)
@@ -1417,11 +1456,23 @@ class Cards(private val ctx: Context, private val island: Island) {
             health = health,
             isDemo = false
         )
-        if (!charging) batDismissedCharge = false
+        if (!charging) { batDismissedCharge = false; limitAlerted = false }
+        val limit = S.int("chg_limit", 0)
+        val hitLimit = charging && limit > 0 && level >= limit && !limitAlerted
 
         if (island.shown === batMini) batMini.update(batState, playChargeMorph = justPlugged)
         if (island.shown === batCard) batCard.update(batState)
 
+        if (hitLimit && !replying) {
+            limitAlerted = true
+            runCatching {
+                ctx.getSystemService(Vibrator::class.java)
+                    .vibrate(VibrationEffect.createWaveform(longArrayOf(0, 250, 150, 250), -1))
+            }
+            Toast.makeText(ctx, "Battery $level% — charge limit reached, unplug the charger", Toast.LENGTH_LONG).show()
+            showBatteryCard(autoHideMs = 15000L)
+            return
+        }
         if (!S.bool("bat", true) || replying) return
 
         when {

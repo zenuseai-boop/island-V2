@@ -231,7 +231,7 @@ class ClipPanel(private val ctx: Context) : LinearLayout(ctx) {
             col.addView(foot, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = ctx.dpi(4) })
             card.addView(col, FrameLayout.LayoutParams(-1, -1))
         }
-        if (c.id == newId) Fx.seq(card, introDelay, 640, 8f, 0.55f, -30f, android.view.animation.OvershootInterpolator(1.15f))
+        if (c.id == newId) Fx.seq(card, introDelay, 640, 8f, 0.55f, -30f, android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f))
         return card
     }
 
@@ -246,7 +246,7 @@ class ClipPanel(private val ctx: Context) : LinearLayout(ctx) {
     fun showSaved(msg: String, delayMs: Long = 0) {
         chip.removeCallbacks(null)
         chip.text = "✓  $msg"; chip.visibility = VISIBLE
-        Fx.seq(chip, delayMs + 120, 420, 7f, 0.7f, -8f, android.view.animation.OvershootInterpolator(1.2f))
+        Fx.seq(chip, delayMs + 120, 420, 7f, 0.7f, -8f, android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f))
         chip.postDelayed({ Fx.out(chip, 0, 360, 7f, 0.85f, -6f) { chip.visibility = GONE } }, delayMs + 1900)
     }
 

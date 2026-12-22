@@ -118,7 +118,7 @@ class Island(private val ctx: Context, private val host: Context? = null) {
     fun refresh() = paint()
     fun hold() = h.removeCallbacks(hideRun)
     fun release(ms: Long) = scheduleHide(ms)
-    fun close() { go(Mode.HIDDEN, null); vCard.removeAllViews() }
+    fun close() { go(Mode.HIDDEN, null) }
 
     /** Enables/disables IME focus for Quick Reply overlay + outside-tap dismissal. */
     fun focus(on: Boolean) {
@@ -158,6 +158,16 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         }
     }
 
+    /** WindowManager slides a window when its size changes, so the island seemed to jump in from the side. */
+    private fun noMoveAnim(lp: LP) {
+        lp.windowAnimations = 0
+        if (Build.VERSION.SDK_INT >= 34) lp.setCanPlayMoveAnimation(false)
+        else runCatching {
+            val f = LP::class.java.getField("privateFlags")
+            f.setInt(lp, f.getInt(lp) or 0x40) // PRIVATE_FLAG_NO_MOVE_ANIMATION
+        }
+    }
+
     fun shade(open: Boolean) {
         val v = if (open) View.GONE else View.VISIBLE
         root.visibility = v; trigger.visibility = v
@@ -166,6 +176,7 @@ class Island(private val ctx: Context, private val host: Context? = null) {
     fun attach() {
         rp = overlay(winW, dp(40).toInt(), false)
         tp = overlay(dp(78).toInt(), dp(48).toInt(), true)
+        noMoveAnim(rp)
 
         listOf<View>(vCompact, vExp, vVol, vClip, vCard).forEach {
             it.visibility = View.GONE
@@ -370,7 +381,7 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         lastNs = now
         dt = dt.coerceIn(0.001f, 0.032f)
         val k = S.stiffness
-        val c = 2f * max(S.damping * 0.84f, 0.68f) * sqrt(k)
+        val c = 2f * max(S.damping * 0.9f, 0.8f) * sqrt(k)
         val sub = max(1, ceil(dt / 0.004f).toInt())
         val hh = dt / sub
         var active = false
@@ -398,10 +409,13 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         return mode == Mode.EXPANDED || (mode == Mode.CARD && ((cardBg ushr 24) in 1..254))
     }
 
+    private val pctText by lazy {
+        android.widget.TextView(ctx).apply { gravity = Gravity.CENTER; textSize = 11f; setTextColor(-1) }
+    }
     private val pctDot by lazy {
-        android.widget.TextView(ctx).apply {
-            gravity = Gravity.CENTER; textSize = 11f; setTextColor(-1)
-            background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(0xFF000000.toInt()) }
+        Pill(ctx).apply {
+            setRadiusPx(dp(18))
+            addView(pctText, FrameLayout.LayoutParams(-1, -1))
             root.addView(this, FrameLayout.LayoutParams(ctx.dpi(36), ctx.dpi(36), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         }
     }
@@ -424,7 +438,9 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         val showPct = mode == Mode.CARD && cards.ringShown
         pctDot.visibility = if (showPct) View.VISIBLE else View.GONE
         if (showPct) {
-            pctDot.text = cards.percent
+            pctText.text = cards.percent
+            pctText.setTextColor(if (pal.isSoftFluid) pal.fgPrimary else -1)
+            if (pal.isSoftFluid) pctDot.setSoftFluid(pal) else pctDot.setSolidColor(0xFF000000.toInt())
             pctDot.translationX = w / 2f + dp(24) + ox
             pctDot.translationY = lp.topMargin + oy + (hgt - dp(36)) / 2f
         }
@@ -483,7 +499,7 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         auxAnim?.cancel()
         if (stack || bubbleOn) resizeWindow(extra = true)
         auxAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = if (stack || bubbleOn) 420 else 160
+            duration = if (stack || bubbleOn) 440 else 280
             interpolator = DecelerateInterpolator(1.6f)
             addUpdateListener {
                 val p = it.animatedValue as Float
@@ -495,6 +511,7 @@ class Island(private val ctx: Context, private val host: Context? = null) {
     }
 
     private fun onSettled() {
+        if (mode == Mode.HIDDEN) showView(Mode.HIDDEN)
         if (stackAmt == 0f && bubbleAmt == 0f) resizeWindow() else resizeWindow(extra = true)
         paint(exactBlur = true)
     }
@@ -553,7 +570,11 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         cycling = false
         content.animate().cancel(); content.translationX = 0f; content.translationY = 0f; content.rotation = 0f
         content.scaleX = 1f; content.scaleY = 1f; content.alpha = 1f; setBlur(content, 0f)
-        showView(next)
+        if (next != Mode.HIDDEN) showView(next)
+        if (prev != next && next != Mode.HIDDEN && next != Mode.CARD) {
+            content.alpha = 0f
+            content.animate().alpha(1f).setDuration(260).setInterpolator(EASE).setUpdateListener(null).withEndAction(null).start()
+        }
         val t = target(next)
         for (i in 0..3) tgt[i] = t[i]
         if (pulse && prev == next && (next == Mode.COMPACT || next == Mode.EXPANDED)) {
@@ -610,7 +631,7 @@ class Island(private val ctx: Context, private val host: Context? = null) {
         content.animate().cancel()
         setBlur(content, 0f)
         content.animate().translationX(0f).translationY(0f).rotation(0f).alpha(1f).scaleX(1f).scaleY(1f)
-            .setDuration(320).setInterpolator(android.view.animation.OvershootInterpolator(1.4f)).start()
+            .setDuration(420).setInterpolator(EASE).start()
     }
 
     private fun followFinger(dx: Float) {
@@ -729,8 +750,12 @@ class Island(private val ctx: Context, private val host: Context? = null) {
     // =====================================================================================
     // volume
     // =====================================================================================
+    var volumeAt = 0L
+        private set
     fun showVolume(pct: Int) {
         if (vVol.isScrubbing || cards.replying) return
+        volumeAt = SystemClock.uptimeMillis()
+        shade(false)
         vVol.setLevel(pct)
         if (mode != Mode.VOLUME) go(Mode.VOLUME, 2400) else scheduleHide(2400)
     }
